@@ -3,6 +3,7 @@ import { NavLink, Outlet } from "react-router-dom";
 import {
   Activity,
   Database,
+  FileText,
   Globe,
   HardDrive,
   LayoutDashboard,
@@ -28,6 +29,7 @@ const NAV_ITEMS = [
   { to: "/", label: "Overview", icon: LayoutDashboard },
   { to: "/services", label: "Services", icon: Server },
   { to: "/sites", label: "Sites", icon: Globe },
+  { to: "/env", label: "Environment", icon: FileText },
   { to: "/proxy", label: "Proxy", icon: Waypoints },
   { to: "/ports", label: "Ports", icon: Network },
   { to: "/databases", label: "Databases", icon: Database },

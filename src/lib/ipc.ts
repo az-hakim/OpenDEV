@@ -6,6 +6,7 @@ import {
   type CreateSiteInput,
   type DbConnectionInfo,
   type Diagnostic,
+  type EnvVariable,
   type HttpRequestInput,
   type HttpResponseOutput,
   type InstalledRuntime,
@@ -18,6 +19,7 @@ import {
   type Result,
   type RuntimeKind,
   type ServiceRecord,
+  type SiteEnvFile,
   type SiteRecord,
   type SystemHealth,
   type ThemePreference,
@@ -141,6 +143,14 @@ export const ipc = {
 
   async runConfigDoctor(): Promise<Diagnostic[]> {
     return unwrap(await commands.runConfigDoctor());
+  },
+
+  async readSiteEnv(siteId: string): Promise<SiteEnvFile> {
+    return unwrap(await commands.readSiteEnv(siteId));
+  },
+
+  async saveSiteEnv(siteId: string, variables: EnvVariable[]): Promise<SiteEnvFile> {
+    return unwrap(await commands.saveSiteEnv(siteId, variables));
   },
 
   async exportProfile(directory: string): Promise<string> {

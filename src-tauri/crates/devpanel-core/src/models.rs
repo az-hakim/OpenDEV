@@ -429,3 +429,23 @@ pub struct Diagnostic {
     /// Explanation and suggested fix.
     pub detail: String,
 }
+
+/// One key/value pair from a site's `.env` file.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct EnvVariable {
+    /// Variable name.
+    pub key: String,
+    /// Unquoted value.
+    pub value: String,
+}
+
+/// A site's `.env` contents together with the file it was read from.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct SiteEnvFile {
+    /// Absolute path of the `.env` file.
+    pub path: String,
+    /// Whether the file already exists on disk.
+    pub exists: bool,
+    /// Variables in file order.
+    pub variables: Vec<EnvVariable>,
+}

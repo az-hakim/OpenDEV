@@ -10,7 +10,7 @@ pub mod profile;
 
 pub use clone::{detect_document_root, slugify, validate_git_url};
 pub use db::AppDatabase;
-pub use env::{EnvFile, EnvLine};
+pub use env::{is_valid_env_key, is_valid_env_value, merge_env_file, EnvFile, EnvLine};
 pub use error::{CoreError, IpcError};
 pub use models::*;
 pub use paths::AppPaths;

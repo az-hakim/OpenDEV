@@ -335,6 +335,28 @@ async cloneSiteRepo(url: string, name: string) : Promise<Result<SiteRecord, IpcE
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Read a site's `.env` file, keeping variables in file order.
+ */
+async readSiteEnv(siteId: string) : Promise<Result<SiteEnvFile, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("read_site_env", { siteId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Replace a site's `.env` variables, preserving comments and untouched lines.
+ */
+async saveSiteEnv(siteId: string, variables: EnvVariable[]) : Promise<Result<SiteEnvFile, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_site_env", { siteId, variables }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -519,6 +541,18 @@ export type DiagnosticSeverity =
  * Broken configuration that will stop a site or service from working.
  */
 "error"
+/**
+ * One key/value pair from a site's `.env` file.
+ */
+export type EnvVariable = { 
+/**
+ * Variable name.
+ */
+key: string; 
+/**
+ * Unquoted value.
+ */
+value: string }
 /**
  * Single HTTP header sent by the built-in request client.
  */
@@ -983,6 +1017,22 @@ status: ServiceStatus;
  * Active PID if running.
  */
 pid: number | null }
+/**
+ * A site's `.env` contents together with the file it was read from.
+ */
+export type SiteEnvFile = { 
+/**
+ * Absolute path of the `.env` file.
+ */
+path: string; 
+/**
+ * Whether the file already exists on disk.
+ */
+exists: boolean; 
+/**
+ * Variables in file order.
+ */
+variables: EnvVariable[] }
 /**
  * A local project site served by OpenDEV.
  */

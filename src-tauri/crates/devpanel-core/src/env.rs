@@ -18,6 +18,44 @@ pub enum EnvLine {
     },
 }
 
+/// Merge variables into existing `.env` content, removing entries the caller dropped.
+///
+/// Comments, blank lines, and surviving variables keep their position.
+#[must_use]
+pub fn merge_env_file(existing: &str, variables: &[(String, String)]) -> String {
+    let mut env = EnvFile::parse(existing);
+    let stale: Vec<String> = env
+        .pairs()
+        .into_iter()
+        .map(|(key, _)| key.to_string())
+        .filter(|key| !variables.iter().any(|(candidate, _)| candidate == key))
+        .collect();
+    for key in stale {
+        env.remove(&key);
+    }
+    for (key, value) in variables {
+        env.set(key.clone(), value.clone());
+    }
+    env.render()
+}
+
+/// Check a variable name against the dotenv/POSIX convention.
+#[must_use]
+pub fn is_valid_env_key(key: &str) -> bool {
+    let mut chars = key.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Check a value: single-line, no NUL, within a sane size.
+#[must_use]
+pub fn is_valid_env_value(value: &str) -> bool {
+    value.len() <= 8192 && !value.contains(['\n', '\r', '\0'])
+}
+
 /// Comment-preserving `.env` representation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvFile {
@@ -108,6 +146,14 @@ impl EnvFile {
         });
     }
 
+    /// Remove every entry with `key`, leaving comments and other lines untouched.
+    pub fn remove(&mut self, key: &str) {
+        self.lines.retain(|line| match line {
+            EnvLine::Pair { key: k, .. } => k != key,
+            _ => true,
+        });
+    }
+
     /// Return all key-value pairs in order.
     #[must_use]
     pub fn pairs(&self) -> Vec<(&str, &str)> {
@@ -161,5 +207,45 @@ mod tests {
         assert!(rendered.starts_with("# Application config\n"));
         assert!(rendered.contains("APP_NAME=\"OpenDEV\"\n\nDB_PORT=3307\n"));
         assert!(rendered.contains("APP_URL=https://myapp.test\n"));
+    }
+
+    #[test]
+    fn removes_keys_and_validates_names_and_values() {
+        let mut env = EnvFile::parse("# keep me\nAPP_ENV=local\nDB_PORT=3306\n");
+        env.remove("DB_PORT");
+        let rendered = env.render();
+        assert!(rendered.contains("# keep me"));
+        assert!(!rendered.contains("DB_PORT"));
+        assert_eq!(env.pairs(), vec![("APP_ENV", "local")]);
+
+        assert!(is_valid_env_key("APP_KEY"));
+        assert!(is_valid_env_key("_private1"));
+        assert!(!is_valid_env_key("1BAD"));
+        assert!(!is_valid_env_key("WITH-DASH"));
+        assert!(!is_valid_env_key(""));
+
+        assert!(is_valid_env_value("https://shop.test"));
+        assert!(!is_valid_env_value("line\nbreak"));
+    }
+
+    #[test]
+    fn merges_variables_and_keeps_comments() {
+        let existing = "# Mail\nMAIL_MAILER=log\nDB_PORT=3306\nLEGACY=1\n\n# Trailing note\n";
+        let merged = merge_env_file(
+            existing,
+            &[
+                ("MAIL_MAILER".to_string(), "log".to_string()),
+                ("DB_PORT".to_string(), "3307".to_string()),
+                ("APP_ENV".to_string(), "local".to_string()),
+            ],
+        );
+        assert!(merged.starts_with("# Mail\nMAIL_MAILER=log\nDB_PORT=3307\n"));
+        assert!(!merged.contains("LEGACY"), "dropped keys are removed");
+        assert!(merged.contains("\n# Trailing note\n"));
+        assert!(merged.ends_with("APP_ENV=local\n"));
+
+        let cleared = merge_env_file(&merged, &[]);
+        assert!(!cleared.contains("DB_PORT"));
+        assert!(cleared.contains("# Mail"));
     }
 }

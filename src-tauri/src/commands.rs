@@ -1,8 +1,9 @@
 use devpanel_core::{
-    detect_document_root, slugify, validate_git_url, AppInfo, AppSettings, CoreError,
-    CreateSiteInput, Diagnostic, DiagnosticSeverity, EnvironmentProfile, HttpHeader,
-    HttpRequestInput, HttpResponseOutput, InstalledRuntime, IpcError, ListeningPort, LogEntry,
-    OsKind, ProfileImportSummary, ProxyRoute, RestartPolicy, ServiceRecord, ServiceStatus,
+    detect_document_root, is_valid_env_key, is_valid_env_value, merge_env_file, slugify,
+    validate_git_url, AppInfo, AppSettings, CoreError, CreateSiteInput, Diagnostic,
+    DiagnosticSeverity, EnvFile, EnvVariable, EnvironmentProfile, HttpHeader, HttpRequestInput,
+    HttpResponseOutput, InstalledRuntime, IpcError, ListeningPort, LogEntry, OsKind,
+    ProfileImportSummary, ProxyRoute, RestartPolicy, ServiceRecord, ServiceStatus, SiteEnvFile,
     SiteRecord, SystemHealth, ThemePreference, PROFILE_FILE_NAME,
 };
 use devpanel_db::{default_connection_info, DbConnectionInfo, DbEngine};
@@ -876,4 +877,138 @@ pub async fn clone_site_repo(
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
         .map_err(IpcError::from)
+}
+
+/// Resolve a site's `.env` path, refusing directories and symlinks that escape the site.
+async fn site_env_path(
+    state: &AppState,
+    site_id: &str,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), IpcError> {
+    let db = state.db.clone();
+    let id = site_id.to_string();
+    let site = tokio::task::spawn_blocking(move || db.get_site(&id))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)?;
+
+    let site_dir = std::path::PathBuf::from(&site.path);
+    let path = site_dir.join(".env");
+    match tokio::fs::symlink_metadata(&path).await {
+        Ok(meta) if meta.is_symlink() => Err(IpcError::new(
+            "ENV_SYMLINK",
+            "the site's .env is a symlink; edit its target directly".to_string(),
+        )),
+        Ok(meta) if meta.is_dir() => Err(IpcError::new(
+            "ENV_IS_DIRECTORY",
+            format!("{} is a directory", path.display()),
+        )),
+        Ok(meta) if meta.len() > 262_144 => Err(IpcError::new(
+            "ENV_TOO_LARGE",
+            ".env files are limited to 256 KB".to_string(),
+        )),
+        Ok(_) => Ok((path, site_dir)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((path, site_dir)),
+        Err(error) => Err(IpcError::new("IO_ERROR", error.to_string())),
+    }
+}
+
+/// Read a site's `.env` file, keeping variables in file order.
+#[tauri::command]
+#[specta::specta]
+pub async fn read_site_env(
+    state: State<'_, AppState>,
+    site_id: String,
+) -> Result<SiteEnvFile, IpcError> {
+    let (path, _) = site_env_path(&state, &site_id).await?;
+    let exists = tokio::fs::try_exists(&path)
+        .await
+        .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
+    let raw = if exists {
+        tokio::fs::read_to_string(&path)
+            .await
+            .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?
+    } else {
+        String::new()
+    };
+
+    Ok(SiteEnvFile {
+        path: path.to_string_lossy().to_string(),
+        exists,
+        variables: EnvFile::parse(&raw)
+            .pairs()
+            .into_iter()
+            .map(|(key, value)| EnvVariable {
+                key: key.to_string(),
+                value: value.to_string(),
+            })
+            .collect(),
+    })
+}
+
+/// Replace a site's `.env` variables, preserving comments and untouched lines.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_site_env(
+    state: State<'_, AppState>,
+    site_id: String,
+    variables: Vec<EnvVariable>,
+) -> Result<SiteEnvFile, IpcError> {
+    let mut normalized: Vec<(String, String)> = Vec::with_capacity(variables.len());
+    for variable in variables {
+        let key = variable.key.trim().to_string();
+        if !is_valid_env_key(&key) {
+            return Err(IpcError::new(
+                "INVALID_ENV_KEY",
+                format!("'{}' is not a valid variable name", variable.key),
+            ));
+        }
+        if !is_valid_env_value(&variable.value) {
+            return Err(IpcError::new(
+                "INVALID_ENV_VALUE",
+                format!("'{}' must be single-line and under 8 KB", key),
+            ));
+        }
+        normalized.push((key, variable.value));
+    }
+
+    let (path, site_dir) = site_env_path(&state, &site_id).await?;
+    if !tokio::fs::metadata(&site_dir)
+        .await
+        .map(|m| m.is_dir())
+        .unwrap_or(false)
+    {
+        return Err(IpcError::new(
+            "SITE_PATH_MISSING",
+            format!("{} is not a directory", site_dir.display()),
+        ));
+    }
+
+    let existing = match tokio::fs::read_to_string(&path).await {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(IpcError::new("IO_ERROR", error.to_string())),
+    };
+    let rendered = merge_env_file(&existing, &normalized);
+
+    // Write to a sibling temp file first so a failed write cannot truncate the original.
+    let tmp = path.with_file_name(".env.opendev.tmp");
+    tokio::fs::write(&tmp, rendered)
+        .await
+        .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
+    if tokio::fs::rename(&tmp, &path).await.is_err() {
+        // Windows cannot rename over an existing file.
+        let _ = tokio::fs::remove_file(&path).await;
+        tokio::fs::rename(&tmp, &path)
+            .await
+            .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
+    }
+
+    Ok(SiteEnvFile {
+        path: path.to_string_lossy().to_string(),
+        exists: true,
+        variables: normalized
+            .into_iter()
+            .map(|(key, value)| EnvVariable { key, value })
+            .collect(),
+    })
 }

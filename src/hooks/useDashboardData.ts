@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type {
   AppSettings,
   CreateSiteInput,
+  EnvVariable,
   HttpRequestInput,
   RuntimeKind,
   ThemePreference,
@@ -101,6 +102,26 @@ export function useSiteActions() {
   });
 
   return { createSite, deleteSite, cloneRepo };
+}
+
+export function useSiteEnv(siteId: string | null) {
+  return useQuery({
+    queryKey: ["siteEnv", siteId],
+    queryFn: () => ipc.readSiteEnv(siteId ?? ""),
+    enabled: Boolean(siteId),
+  });
+}
+
+export function useSaveSiteEnv() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ siteId, variables }: { siteId: string; variables: EnvVariable[] }) =>
+      ipc.saveSiteEnv(siteId, variables),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ["siteEnv", variables.siteId] });
+    },
+  });
 }
 
 export function useRecentLogs(serviceId: string | null) {

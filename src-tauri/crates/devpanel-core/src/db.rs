@@ -298,6 +298,35 @@ impl AppDatabase {
         })
     }
 
+    /// Look up a registered site by id.
+    pub fn get_site(&self, id: &str) -> Result<SiteRecord, CoreError> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT id, name, domain, path, document_root, php_version, node_version, https_enabled, xdebug_enabled, created_at FROM sites WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok(SiteRecord {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        domain: row.get(2)?,
+                        path: row.get(3)?,
+                        document_root: row.get(4)?,
+                        php_version: row.get(5)?,
+                        node_version: row.get(6)?,
+                        https_enabled: row.get::<_, i64>(7)? != 0,
+                        xdebug_enabled: row.get::<_, i64>(8)? != 0,
+                        created_at: row.get(9)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(|| CoreError::NotFound {
+                entity: "site",
+                id: id.to_string(),
+            })
+        })
+    }
+
     /// Register a new local site.
     pub fn create_site(&self, input: CreateSiteInput) -> Result<SiteRecord, CoreError> {
         let name = input.name.trim().to_string();
@@ -887,6 +916,11 @@ mod tests {
                 https_enabled: true,
             }),
             Err(CoreError::Validation(_))
+        ));
+        assert_eq!(db.get_site(&site.id).expect("get site").domain, "web.test");
+        assert!(matches!(
+            db.get_site("missing"),
+            Err(CoreError::NotFound { .. })
         ));
         assert!(matches!(
             db.save_proxy_route(&site.domain, "http://127.0.0.1:5000"),

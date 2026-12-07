@@ -17,6 +17,7 @@ waits for the allow-listed helper in REQUIREMENTS.md §6.
 | Config doctor (read-only) | Checks site document roots, `.test` DNS resolution, proxy upstreams, and installed runtime directories. |
 | `devpanel.json` profiles | Export sites, proxy routes, default runtimes, and settings; import recreates them, skips duplicates, and reports runtime pins that are not installed. |
 | One-click Git clone | Clone a repo into OpenDEV's projects folder, detect `public/`, and register the `.test` site. |
+| Per-site `.env` manager | Read and write a site's `.env` from the UI with comments and line order preserved; rejects invalid names, multi-line values, symlinked files, and files over 256 KB, and writes through a temp file. |
 
 Earlier milestones also shipped: SHA-256 verified PHP/Node installs (App Store), the
 process supervisor, and Caddyfile generation for sites.
@@ -30,7 +31,6 @@ process supervisor, and Caddyfile generation for sites.
 | Package manager versions (Composer, npm, pnpm, yarn) | Same verified-download pipeline as PHP/Node. |
 | Site scaffolding (Laravel, WordPress, Next.js) | Needs the package manager versions above. |
 | Embedded terminal | Needs a PTY crate and an explicit scope decision (it is arbitrary command execution). |
-| Env var manager | `.env` parser exists in `devpanel-core`; needs a global scope and per-site merge. |
 | DB GUI | Read-only table browser + query runner over the existing SQLite/MySQL/Postgres connections. |
 
 ## Later

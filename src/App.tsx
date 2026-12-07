@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "@/components/Layout";
 import { AppStorePage } from "@/pages/AppStorePage";
 import { DatabasesPage } from "@/pages/DatabasesPage";
+import { EnvPage } from "@/pages/EnvPage";
 import { HttpClientPage } from "@/pages/HttpClientPage";
 import { LogsPage } from "@/pages/LogsPage";
 import { MailPage } from "@/pages/MailPage";
@@ -31,6 +32,7 @@ export function App() {
             <Route index element={<OverviewPage />} />
             <Route path="services" element={<ServicesPage />} />
             <Route path="sites" element={<SitesPage />} />
+            <Route path="env" element={<EnvPage />} />
             <Route path="proxy" element={<ProxyPage />} />
             <Route path="ports" element={<PortsPage />} />
             <Route path="databases" element={<DatabasesPage />} />

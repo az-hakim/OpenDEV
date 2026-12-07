@@ -49,6 +49,8 @@ fn build_specta() -> Builder<tauri::Wry> {
             commands::export_profile,
             commands::import_profile,
             commands::clone_site_repo,
+            commands::read_site_env,
+            commands::save_site_env,
         ])
         .events(collect_events![
             ServiceStatusChangedEvent,
