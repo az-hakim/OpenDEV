@@ -1,14 +1,23 @@
-//! Runtime manifest parsing, SHA-256 verification, and version installation manager.
+//! Runtime manifest parsing, SHA-256 verified downloads, archive extraction, and version installation.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use devpanel_core::{OsKind, RuntimeKind};
+use devpanel_core::{InstalledRuntime, OsKind, RuntimeKind};
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use specta::Type;
 use thiserror::Error;
+use tokio::io::AsyncWriteExt;
 
-/// Errors raised by runtime manifest or verification operations.
+/// Catalog shipped inside the binary and used when no local manifest override exists.
+///
+/// shortcut: the catalog is embedded instead of fetched from a hosted endpoint, upgrade once a
+/// signed manifest URL is published (REQUIREMENTS.md §4).
+pub const BUILTIN_MANIFEST_JSON: &str = include_str!("../manifest.json");
+
+/// Errors raised by runtime manifest, download, or installation operations.
 #[derive(Debug, Error)]
 pub enum RuntimeError {
     /// Failed to parse the JSON manifest.
@@ -18,6 +27,26 @@ pub enum RuntimeError {
     /// Filesystem I/O error.
     #[error("filesystem error: {0}")]
     Io(#[from] std::io::Error),
+
+    /// HTTP download failed.
+    #[error("download failed: {0}")]
+    Http(String),
+
+    /// Archive format is not supported by the installer.
+    #[error("unsupported archive format: {0}")]
+    UnsupportedArchive(String),
+
+    /// ZIP archive could not be read.
+    #[error("zip error: {0}")]
+    Zip(#[from] zip::result::ZipError),
+
+    /// A blocking extraction task failed to join.
+    #[error("task join error: {0}")]
+    Join(String),
+
+    /// The requested artifact id is not present in the manifest.
+    #[error("artifact not found in manifest: {0}")]
+    ArtifactNotFound(String),
 
     /// SHA-256 checksum mismatch after download.
     #[error("checksum mismatch for {artifact}: expected {expected}, got {actual}")]
@@ -50,6 +79,20 @@ pub struct ManifestArtifact {
     pub size_bytes: u64,
 }
 
+impl ManifestArtifact {
+    /// Stable identifier used as the installed runtime id and for progress events.
+    #[must_use]
+    pub fn id(&self) -> String {
+        format!(
+            "{}-{}-{}-{}",
+            self.kind.as_str(),
+            self.version,
+            self.os.as_str(),
+            self.arch
+        )
+    }
+}
+
 /// Top-level runtime catalog manifest loaded from the hosted JSON endpoint or local cache.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
 pub struct RuntimeManifest {
@@ -67,6 +110,20 @@ impl RuntimeManifest {
         Ok(serde_json::from_str(raw)?)
     }
 
+    /// Parse the catalog embedded in the binary.
+    pub fn builtin() -> Result<Self, RuntimeError> {
+        Self::from_json(BUILTIN_MANIFEST_JSON)
+    }
+
+    /// Load a local manifest override when present, otherwise fall back to the embedded catalog.
+    pub fn load_or_builtin(override_path: &Path) -> Result<Self, RuntimeError> {
+        if override_path.is_file() {
+            Self::from_json(&std::fs::read_to_string(override_path)?)
+        } else {
+            Self::builtin()
+        }
+    }
+
     /// Filter artifacts matching the given OS and architecture.
     #[must_use]
     pub fn for_platform(&self, os: OsKind, arch: &str) -> Vec<&ManifestArtifact> {
@@ -74,6 +131,14 @@ impl RuntimeManifest {
             .iter()
             .filter(|a| a.os == os && a.arch == arch)
             .collect()
+    }
+
+    /// Look up an artifact by its stable identifier.
+    pub fn artifact(&self, id: &str) -> Result<&ManifestArtifact, RuntimeError> {
+        self.artifacts
+            .iter()
+            .find(|a| a.id() == id)
+            .ok_or_else(|| RuntimeError::ArtifactNotFound(id.to_string()))
     }
 }
 
@@ -95,7 +160,7 @@ pub async fn compute_sha256(path: &Path) -> Result<String, RuntimeError> {
         Ok(hex::encode(hasher.finalize()))
     })
     .await
-    .map_err(|e| std::io::Error::other(e.to_string()))?
+    .map_err(|e| RuntimeError::Join(e.to_string()))?
 }
 
 /// Verify that `path` matches `expected_sha256` (case-insensitive hex).
@@ -116,13 +181,222 @@ pub async fn verify_sha256(
     Ok(())
 }
 
+/// Download, verify, and unpack `artifact` into `<runtimes_root>/<kind>/<version>`.
+///
+/// `on_progress` receives `(downloaded_bytes, total_bytes)` while the archive streams to disk.
+pub async fn install_artifact<F>(
+    runtimes_root: &Path,
+    artifact: &ManifestArtifact,
+    on_progress: F,
+) -> Result<InstalledRuntime, RuntimeError>
+where
+    F: Fn(u64, u64),
+{
+    let id = artifact.id();
+    let downloads = runtimes_root.join(".downloads");
+    let staging_root = runtimes_root.join(".staging");
+    tokio::fs::create_dir_all(&downloads).await?;
+    let archive_path = downloads.join(&id);
+
+    let result = install_inner(runtimes_root, artifact, &archive_path, &on_progress).await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&archive_path).await;
+        let _ = tokio::fs::remove_dir_all(staging_root.join(&id)).await;
+    }
+    result
+}
+
+async fn install_inner<F>(
+    runtimes_root: &Path,
+    artifact: &ManifestArtifact,
+    archive_path: &Path,
+    on_progress: &F,
+) -> Result<InstalledRuntime, RuntimeError>
+where
+    F: Fn(u64, u64),
+{
+    download_verified(artifact, archive_path, on_progress).await?;
+
+    let kind_dir = runtimes_root.join(artifact.kind.as_str());
+    let final_dir = kind_dir.join(&artifact.version);
+    let staging_dir = runtimes_root.join(".staging").join(artifact.id());
+    tokio::fs::create_dir_all(&kind_dir).await?;
+
+    // Reinstalls replace the previous directory; a failed extraction leaves no half install.
+    if final_dir.exists() {
+        tokio::fs::remove_dir_all(&final_dir).await?;
+    }
+
+    let archive = archive_path.to_path_buf();
+    let url = artifact.url.clone();
+    let staging = staging_dir.clone();
+    let dest = final_dir.clone();
+    let extraction = tokio::task::spawn_blocking(move || -> Result<(), RuntimeError> {
+        if staging.exists() {
+            std::fs::remove_dir_all(&staging)?;
+        }
+        std::fs::create_dir_all(&staging)?;
+        extract_archive(&archive, &url, &staging)?;
+        flatten_single_root(&staging, &dest)
+    })
+    .await
+    .map_err(|e| RuntimeError::Join(e.to_string()))?;
+
+    let _ = tokio::fs::remove_file(archive_path).await;
+    let _ = tokio::fs::remove_dir_all(&staging_dir).await;
+    extraction?;
+
+    Ok(InstalledRuntime {
+        id: artifact.id(),
+        kind: artifact.kind,
+        version: artifact.version.clone(),
+        install_path: final_dir.to_string_lossy().to_string(),
+        sha256: artifact.sha256.to_ascii_lowercase(),
+        is_default: false,
+        installed_at: chrono::Utc::now().to_rfc3339(),
+    })
+}
+
+async fn download_verified<F>(
+    artifact: &ManifestArtifact,
+    dest: &Path,
+    on_progress: &F,
+) -> Result<(), RuntimeError>
+where
+    F: Fn(u64, u64),
+{
+    let client = Client::builder()
+        .user_agent(concat!("OpenDEV/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| RuntimeError::Http(e.to_string()))?;
+
+    let mut response = client
+        .get(&artifact.url)
+        .send()
+        .await
+        .map_err(|e| RuntimeError::Http(e.to_string()))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(RuntimeError::Http(format!(
+            "{} returned HTTP {status}",
+            artifact.url
+        )));
+    }
+
+    let total = response.content_length().unwrap_or(artifact.size_bytes);
+    let mut file = tokio::fs::File::create(dest).await?;
+    let mut hasher = Sha256::new();
+    let mut downloaded = 0_u64;
+    on_progress(0, total);
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| RuntimeError::Http(e.to_string()))?
+    {
+        hasher.update(&chunk);
+        file.write_all(&chunk).await?;
+        downloaded += chunk.len() as u64;
+        on_progress(downloaded, total);
+    }
+    file.flush().await?;
+    drop(file);
+
+    let actual = hex::encode(hasher.finalize());
+    let expected = artifact.sha256.trim().to_ascii_lowercase();
+    if actual != expected {
+        let _ = tokio::fs::remove_file(dest).await;
+        return Err(RuntimeError::ChecksumMismatch {
+            artifact: artifact.id(),
+            expected,
+            actual,
+        });
+    }
+    Ok(())
+}
+
+/// Extract an archive into `dest`, choosing the format from the download URL suffix.
+fn extract_archive(archive_path: &Path, url: &str, dest: &Path) -> Result<(), RuntimeError> {
+    let file = std::fs::File::open(archive_path)?;
+    if url.ends_with(".zip") {
+        extract_zip(file, dest)
+    } else if url.ends_with(".tar.gz") || url.ends_with(".tgz") {
+        extract_tar_gz(file, dest)
+    } else {
+        Err(RuntimeError::UnsupportedArchive(url.to_string()))
+    }
+}
+
+fn extract_tar_gz(file: std::fs::File, dest: &Path) -> Result<(), RuntimeError> {
+    let decoder = flate2::read::GzDecoder::new(file);
+    tar::Archive::new(decoder).unpack(dest)?;
+    Ok(())
+}
+
+fn extract_zip(file: std::fs::File, dest: &Path) -> Result<(), RuntimeError> {
+    let mut zip = zip::ZipArchive::new(file)?;
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index)?;
+        // `enclosed_name` is None for absolute paths and `..` traversal, which are skipped.
+        let Some(relative) = entry.enclosed_name() else {
+            continue;
+        };
+        let out_path = dest.join(relative);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out_path)?;
+            continue;
+        }
+        if let Some(parent) = out_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut out = std::fs::File::create(&out_path)?;
+        std::io::copy(&mut entry, &mut out)?;
+    }
+    Ok(())
+}
+
+/// Move the staging directory to `dest`, dropping a single wrapping folder when the archive has one.
+fn flatten_single_root(staging: &Path, dest: &Path) -> Result<(), RuntimeError> {
+    let mut entries = std::fs::read_dir(staging)?;
+    let first = entries.next().transpose()?;
+    let second = entries.next().transpose()?;
+    match (first, second) {
+        (None, _) => Err(RuntimeError::UnsupportedArchive(
+            "archive contains no files".to_string(),
+        )),
+        (Some(entry), None) if entry.file_type()?.is_dir() => {
+            std::fs::rename(entry.path(), dest)?;
+            std::fs::remove_dir(staging)?;
+            Ok(())
+        }
+        _ => {
+            std::fs::rename(staging, dest)?;
+            Ok(())
+        }
+    }
+}
+
+/// Absolute path of the primary binary for an installed runtime directory.
+#[must_use]
+pub fn binary_path(kind: RuntimeKind, install_path: &Path) -> PathBuf {
+    match kind {
+        RuntimeKind::Node => {
+            install_path
+                .join("bin")
+                .join(if cfg!(windows) { "node.exe" } else { "node" })
+        }
+        RuntimeKind::Php => install_path.join(if cfg!(windows) { "php.exe" } else { "php" }),
+        _ => install_path.to_path_buf(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write as _;
 
-    #[tokio::test]
-    async fn parses_manifest_and_verifies_sha256() {
-        let json = r#"{
+    fn manifest_json() -> &'static str {
+        r#"{
             "schema_version": 1,
             "generated_at": "2026-12-07T00:00:00Z",
             "artifacts": [
@@ -131,15 +405,23 @@ mod tests {
                     "version": "22.12.0",
                     "os": "linux",
                     "arch": "x86_64",
-                    "url": "https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.xz",
+                    "url": "https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.gz",
                     "sha256": "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9",
                     "size_bytes": 11
                 }
             ]
-        }"#;
-        let manifest = RuntimeManifest::from_json(json).expect("parse manifest");
+        }"#
+    }
+
+    #[tokio::test]
+    async fn parses_manifest_and_verifies_sha256() {
+        let manifest = RuntimeManifest::from_json(manifest_json()).expect("parse manifest");
         assert_eq!(manifest.for_platform(OsKind::Linux, "x86_64").len(), 1);
         assert_eq!(manifest.for_platform(OsKind::Windows, "x86_64").len(), 0);
+        let artifact = manifest
+            .artifact("node-22.12.0-linux-x86_64")
+            .expect("lookup artifact by id");
+        assert_eq!(artifact.version, "22.12.0");
 
         let tmp = tempfile::NamedTempFile::new().expect("temp file");
         std::fs::write(tmp.path(), b"hello world").expect("write");
@@ -156,5 +438,135 @@ mod tests {
             .await
             .expect_err("checksum should fail");
         assert!(matches!(err, RuntimeError::ChecksumMismatch { .. }));
+    }
+
+    #[test]
+    fn builtin_manifest_covers_php_and_node_on_every_target_os() {
+        let manifest = RuntimeManifest::builtin().expect("embedded manifest parses");
+        for kind in [RuntimeKind::Php, RuntimeKind::Node] {
+            for os in [OsKind::Windows, OsKind::MacOs, OsKind::Linux] {
+                assert!(
+                    manifest
+                        .artifacts
+                        .iter()
+                        .any(|a| a.kind == kind && a.os == os),
+                    "missing {kind:?} artifact for {os:?}"
+                );
+            }
+        }
+        for artifact in &manifest.artifacts {
+            assert_eq!(
+                artifact.sha256.len(),
+                64,
+                "{} has a bad digest",
+                artifact.id()
+            );
+            assert!(artifact.url.starts_with("https://"));
+        }
+    }
+
+    #[test]
+    fn extracts_tar_gz_and_strips_single_root_folder() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let archive_path = tmp.path().join("node.tar.gz");
+        {
+            let file = std::fs::File::create(&archive_path).expect("create archive");
+            let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+            let mut builder = tar::Builder::new(encoder);
+            let body = b"#!/bin/sh\necho node\n";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "node-v22.23.5/bin/node", &body[..])
+                .expect("append file");
+            builder
+                .into_inner()
+                .expect("finish tar")
+                .finish()
+                .expect("finish gz");
+        }
+
+        let staging = tmp.path().join("staging");
+        let dest = tmp.path().join("install");
+        std::fs::create_dir_all(&staging).expect("staging");
+        let file = std::fs::File::open(&archive_path).expect("open archive");
+        extract_tar_gz(file, &staging).expect("extract tar.gz");
+        flatten_single_root(&staging, &dest).expect("flatten");
+
+        let binary = dest.join("bin").join("node");
+        assert!(binary.is_file(), "expected {binary:?} to exist");
+        assert_eq!(
+            std::fs::read_to_string(binary).expect("read binary"),
+            "#!/bin/sh\necho node\n"
+        );
+    }
+
+    #[test]
+    fn extracts_zip_keeping_root_level_files() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let archive_path = tmp.path().join("php.zip");
+        {
+            let file = std::fs::File::create(&archive_path).expect("create archive");
+            let mut writer = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("php.exe", options).expect("start file");
+            writer.write_all(b"php-binary").expect("write file");
+            writer
+                .start_file("ext/php_curl.dll", options)
+                .expect("start nested");
+            writer.write_all(b"dll").expect("write nested");
+            writer.finish().expect("finish zip");
+        }
+
+        let staging = tmp.path().join("staging");
+        let dest = tmp.path().join("install");
+        std::fs::create_dir_all(&staging).expect("staging");
+        let file = std::fs::File::open(&archive_path).expect("open archive");
+        extract_zip(file, &staging).expect("extract zip");
+        flatten_single_root(&staging, &dest).expect("flatten");
+
+        assert_eq!(
+            std::fs::read_to_string(dest.join("php.exe")).expect("read php.exe"),
+            "php-binary"
+        );
+        assert!(dest.join("ext").join("php_curl.dll").is_file());
+    }
+
+    #[test]
+    fn zip_extraction_skips_path_traversal_entries() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let archive_path = tmp.path().join("evil.zip");
+        {
+            let file = std::fs::File::create(&archive_path).expect("create archive");
+            let mut writer = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default();
+            writer
+                .start_file("../escape.txt", options)
+                .expect("start file");
+            writer.write_all(b"escaped").expect("write file");
+            writer.finish().expect("finish zip");
+        }
+
+        let staging = tmp.path().join("staging");
+        std::fs::create_dir_all(&staging).expect("staging");
+        let file = std::fs::File::open(&archive_path).expect("open archive");
+        extract_zip(file, &staging).expect("extract zip");
+
+        assert!(
+            !tmp.path().join("escape.txt").exists(),
+            "entry escaped the destination directory"
+        );
+    }
+
+    #[test]
+    fn flatten_rejects_empty_archive() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let staging = tmp.path().join("staging");
+        std::fs::create_dir_all(&staging).expect("staging");
+        let err = flatten_single_root(&staging, &tmp.path().join("install"))
+            .expect_err("empty archive must fail");
+        assert!(matches!(err, RuntimeError::UnsupportedArchive(_)));
     }
 }

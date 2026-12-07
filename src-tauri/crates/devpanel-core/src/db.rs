@@ -16,6 +16,10 @@ pub struct AppDatabase {
     conn: Arc<Mutex<Connection>>,
 }
 
+fn runtime_kind_from_db(raw: &str) -> Result<RuntimeKind, CoreError> {
+    Ok(serde_json::from_str(&format!("\"{raw}\""))?)
+}
+
 impl AppDatabase {
     /// Open (or create) the SQLite database at `path` and run schema migrations.
     pub fn open(path: &Path) -> Result<Self, CoreError> {
@@ -368,6 +372,112 @@ impl AppDatabase {
         })
     }
 
+    /// Look up a single installed runtime by id.
+    pub fn find_runtime(&self, id: &str) -> Result<InstalledRuntime, CoreError> {
+        let row: Option<(String, String, String, String, String, bool, String)> =
+            self.with_conn(|conn| {
+                Ok(conn
+                    .query_row(
+                        "SELECT id, kind, version, install_path, sha256, is_default, installed_at FROM runtimes WHERE id = ?1",
+                        [id],
+                        |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, String>(3)?,
+                                row.get::<_, String>(4)?,
+                                row.get::<_, i64>(5)? != 0,
+                                row.get::<_, String>(6)?,
+                            ))
+                        },
+                    )
+                    .optional()?)
+            })?;
+        let Some((id, kind_raw, version, install_path, sha256, is_default, installed_at)) = row
+        else {
+            return Err(CoreError::NotFound {
+                entity: "runtime",
+                id: id.to_string(),
+            });
+        };
+        Ok(InstalledRuntime {
+            id,
+            kind: runtime_kind_from_db(&kind_raw)?,
+            version,
+            install_path,
+            sha256,
+            is_default,
+            installed_at,
+        })
+    }
+
+    /// Insert or replace an installed runtime record.
+    pub fn upsert_runtime(&self, runtime: &InstalledRuntime) -> Result<(), CoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO runtimes (id, kind, version, install_path, sha256, is_default, installed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(id) DO UPDATE SET
+                     kind = excluded.kind,
+                     version = excluded.version,
+                     install_path = excluded.install_path,
+                     sha256 = excluded.sha256,
+                     is_default = excluded.is_default,
+                     installed_at = excluded.installed_at",
+                params![
+                    runtime.id,
+                    runtime.kind.as_str(),
+                    runtime.version,
+                    runtime.install_path,
+                    runtime.sha256,
+                    i64::from(runtime.is_default),
+                    runtime.installed_at,
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Delete an installed runtime record.
+    pub fn delete_runtime(&self, id: &str) -> Result<(), CoreError> {
+        self.with_conn(|conn| {
+            let changed = conn.execute("DELETE FROM runtimes WHERE id = ?1", [id])?;
+            if changed == 0 {
+                return Err(CoreError::NotFound {
+                    entity: "runtime",
+                    id: id.to_string(),
+                });
+            }
+            Ok(())
+        })
+    }
+
+    /// Mark `id` as the default version for its runtime kind.
+    pub fn set_default_runtime(&self, id: &str) -> Result<(), CoreError> {
+        self.with_conn(|conn| {
+            let kind: Option<String> = conn
+                .query_row("SELECT kind FROM runtimes WHERE id = ?1", [id], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            let Some(kind) = kind else {
+                return Err(CoreError::NotFound {
+                    entity: "runtime",
+                    id: id.to_string(),
+                });
+            };
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
+                "UPDATE runtimes SET is_default = 0 WHERE kind = ?1",
+                [&kind],
+            )?;
+            tx.execute("UPDATE runtimes SET is_default = 1 WHERE id = ?1", [id])?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
     /// List installed runtimes.
     pub fn list_runtimes(&self) -> Result<Vec<InstalledRuntime>, CoreError> {
         self.with_conn(|conn| {
@@ -390,7 +500,7 @@ impl AppDatabase {
             let mut out = Vec::new();
             for row in rows {
                 let (id, kind_raw, version, install_path, sha256, is_default, installed_at) = row?;
-                let kind: RuntimeKind = serde_json::from_str(&format!("\"{kind_raw}\""))?;
+                let kind = runtime_kind_from_db(&kind_raw)?;
                 out.push(InstalledRuntime {
                     id,
                     kind,
@@ -529,5 +639,38 @@ mod tests {
         db.push_rollback("hosts", "/etc/hosts", "{\"original\":\"\"}")
             .expect("push rollback");
         assert_eq!(db.list_rollbacks().expect("list rollbacks").len(), 1);
+    }
+
+    #[test]
+    fn runtime_records_upsert_default_and_delete() {
+        let db = AppDatabase::open_in_memory().expect("open memory db");
+        let php = InstalledRuntime {
+            id: "php-8.4.23-linux-x86_64".to_string(),
+            kind: RuntimeKind::Php,
+            version: "8.4.23".to_string(),
+            install_path: "/tmp/php-8.4.23".to_string(),
+            sha256: "a".repeat(64),
+            is_default: false,
+            installed_at: "2026-12-07T00:00:00Z".to_string(),
+        };
+        let newer = InstalledRuntime {
+            id: "php-8.4.24-linux-x86_64".to_string(),
+            version: "8.4.24".to_string(),
+            ..php.clone()
+        };
+        db.upsert_runtime(&php).expect("upsert runtime");
+        db.upsert_runtime(&newer).expect("upsert newer runtime");
+        assert_eq!(db.list_runtimes().expect("list runtimes").len(), 2);
+
+        db.set_default_runtime(&newer.id).expect("set default");
+        assert!(db.find_runtime(&newer.id).expect("find newer").is_default);
+        assert!(!db.find_runtime(&php.id).expect("find php").is_default);
+
+        db.delete_runtime(&php.id).expect("delete runtime");
+        assert_eq!(db.list_runtimes().expect("list runtimes").len(), 1);
+        assert!(matches!(
+            db.delete_runtime(&php.id),
+            Err(CoreError::NotFound { .. })
+        ));
     }
 }

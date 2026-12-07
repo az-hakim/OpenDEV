@@ -26,3 +26,14 @@ pub struct SystemMetricsEvent {
     /// Current host telemetry snapshot.
     pub health: devpanel_core::SystemHealth,
 }
+
+/// Emitted while a runtime artifact is downloading from the App Store.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct RuntimeInstallProgressEvent {
+    /// Artifact identifier.
+    pub artifact_id: String,
+    /// Bytes downloaded so far.
+    pub downloaded_bytes: u64,
+    /// Total bytes expected (0 when the server does not report it).
+    pub total_bytes: u64,
+}

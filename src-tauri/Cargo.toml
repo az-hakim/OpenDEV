@@ -21,7 +21,9 @@ anyhow = "1"
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 directories = "6"
+flate2 = "1"
 hex = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -29,6 +31,7 @@ sha2 = "0.10"
 specta = { version = "=2.0.0-rc.22", features = ["derive", "chrono"] }
 specta-typescript = "=0.0.9"
 sysinfo = "0.33"
+tar = "0.4"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-build = { version = "2", features = [] }
 tauri-plugin-autostart = "2"
@@ -43,6 +46,7 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [package]
 name = "opendev"
@@ -65,6 +69,7 @@ devpanel-core = { path = "crates/devpanel-core" }
 devpanel-db = { path = "crates/devpanel-db" }
 devpanel-net = { path = "crates/devpanel-net" }
 devpanel-platform = { path = "crates/devpanel-platform" }
+devpanel-runtimes = { path = "crates/devpanel-runtimes" }
 devpanel-services = { path = "crates/devpanel-services" }
 serde = { workspace = true }
 serde_json = { workspace = true }

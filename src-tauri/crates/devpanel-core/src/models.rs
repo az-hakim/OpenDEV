@@ -13,6 +13,18 @@ pub enum OsKind {
     Linux,
 }
 
+impl OsKind {
+    /// Stable lowercase identifier matching the manifest and SQLite encoding.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Windows => "windows",
+            Self::MacOs => "macos",
+            Self::Linux => "linux",
+        }
+    }
+}
+
 /// Managed service category.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -152,6 +164,23 @@ pub enum RuntimeKind {
     Mailpit,
     /// Cloudflare tunnel binary.
     Cloudflared,
+}
+
+impl RuntimeKind {
+    /// Stable lowercase identifier matching the manifest and SQLite encoding.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Php => "php",
+            Self::Node => "node",
+            Self::Caddy => "caddy",
+            Self::MariaDb => "mariadb",
+            Self::Postgres => "postgres",
+            Self::Redis => "redis",
+            Self::Mailpit => "mailpit",
+            Self::Cloudflared => "cloudflared",
+        }
+    }
 }
 
 /// Record of an installed runtime/tool stored in SQLite.

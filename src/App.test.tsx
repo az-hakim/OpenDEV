@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import App from "./App";
 
@@ -52,6 +52,29 @@ vi.mock("@/lib/ipc", () => ({
       },
     ]),
     getRecentLogs: vi.fn().mockResolvedValue([]),
+    getAvailableRuntimes: vi.fn().mockResolvedValue([
+      {
+        kind: "php",
+        version: "8.4.23",
+        os: "linux",
+        arch: "x86_64",
+        url: "https://example.test/php-8.4.23-linux-x86_64.tar.gz",
+        sha256: "a".repeat(64),
+        size_bytes: 31_024_351,
+      },
+    ]),
+    installRuntime: vi.fn().mockResolvedValue({
+      id: "php-8.4.23-linux-x86_64",
+      kind: "php",
+      version: "8.4.23",
+      install_path: "/tmp/php-8.4.23",
+      sha256: "a".repeat(64),
+      is_default: true,
+      installed_at: "2026-12-07T00:00:00Z",
+    }),
+    uninstallRuntime: vi.fn().mockResolvedValue(undefined),
+    setDefaultRuntime: vi.fn().mockResolvedValue(undefined),
+    onRuntimeInstallProgress: vi.fn().mockResolvedValue(vi.fn()),
     getSettings: vi.fn().mockResolvedValue({
       theme: "dark",
       default_tld: "test",
@@ -86,5 +109,18 @@ describe("OpenDEV App Shell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle color theme" }));
     expect(document.documentElement.classList.contains("dark")).toBe(false);
+  });
+
+  it("installs an available runtime from the App Store", async () => {
+    const { ipc } = await import("@/lib/ipc");
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("link", { name: "App Store" }));
+    expect(await screen.findByText("8.4.23")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Install/i }));
+    await waitFor(() =>
+      expect(ipc.installRuntime).toHaveBeenCalledWith("php", "8.4.23")
+    );
   });
 });

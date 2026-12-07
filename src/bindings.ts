@@ -181,6 +181,50 @@ async setTheme(theme: ThemePreference) : Promise<Result<AppSettings, IpcError>> 
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * List runtime artifacts available for this OS and CPU architecture.
+ */
+async getAvailableRuntimes() : Promise<Result<ManifestArtifact[], IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_available_runtimes") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Download, SHA-256 verify, extract, and record a runtime artifact.
+ */
+async installRuntime(kind: RuntimeKind, version: string) : Promise<Result<InstalledRuntime, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("install_runtime", { kind, version }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Delete an installed runtime from disk and SQLite.
+ */
+async uninstallRuntime(runtimeId: string) : Promise<Result<null, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("uninstall_runtime", { runtimeId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Mark an installed runtime as the default version for its kind.
+ */
+async setDefaultRuntime(runtimeId: string) : Promise<Result<null, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_default_runtime", { runtimeId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -189,10 +233,12 @@ async setTheme(theme: ThemePreference) : Promise<Result<AppSettings, IpcError>> 
 
 export const events = __makeEvents__<{
 processLogEvent: ProcessLogEvent,
+runtimeInstallProgressEvent: RuntimeInstallProgressEvent,
 serviceStatusChangedEvent: ServiceStatusChangedEvent,
 systemMetricsEvent: SystemMetricsEvent
 }>({
 processLogEvent: "process-log-event",
+runtimeInstallProgressEvent: "runtime-install-progress-event",
 serviceStatusChangedEvent: "service-status-changed-event",
 systemMetricsEvent: "system-metrics-event"
 })
@@ -428,6 +474,38 @@ export type LogStream =
  */
 "system"
 /**
+ * Single downloadable runtime/tool artifact inside a signed/hashed manifest.
+ */
+export type ManifestArtifact = { 
+/**
+ * Runtime or tool kind.
+ */
+kind: RuntimeKind; 
+/**
+ * Semantic version string.
+ */
+version: string; 
+/**
+ * Target OS (`windows`, `macos`, `linux`).
+ */
+os: OsKind; 
+/**
+ * CPU architecture (`x86_64`, `aarch64`).
+ */
+arch: string; 
+/**
+ * Download URL (never hardcoded in application code).
+ */
+url: string; 
+/**
+ * Expected lowercase SHA-256 hex digest.
+ */
+sha256: string; 
+/**
+ * Archive size in bytes.
+ */
+size_bytes: number }
+/**
  * Supported operating systems.
  */
 export type OsKind = 
@@ -467,6 +545,22 @@ export type RestartPolicy =
  * Always restart unless explicitly stopped by the user.
  */
 "always"
+/**
+ * Emitted while a runtime artifact is downloading from the App Store.
+ */
+export type RuntimeInstallProgressEvent = { 
+/**
+ * Artifact identifier.
+ */
+artifact_id: string; 
+/**
+ * Bytes downloaded so far.
+ */
+downloaded_bytes: number; 
+/**
+ * Total bytes expected (0 when the server does not report it).
+ */
+total_bytes: number }
 /**
  * Installable runtime or tool category.
  */

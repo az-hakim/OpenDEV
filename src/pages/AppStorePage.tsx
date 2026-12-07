@@ -1,21 +1,75 @@
-import { Package, ShieldCheck } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Download, Package, ShieldCheck, Trash2 } from "lucide-react";
+import type { ManifestArtifact } from "@/bindings";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { useInstalledRuntimes } from "@/hooks/useDashboardData";
+import {
+  useAvailableRuntimes,
+  useInstalledRuntimes,
+  useRuntimeActions,
+} from "@/hooks/useDashboardData";
+import { ipc } from "@/lib/ipc";
 
-const PLANNED_CATALOG = [
-  { name: "Caddy", category: "Web Server", versions: "2.9.x" },
-  { name: "PHP", category: "Runtime", versions: "7.4 – 8.5" },
-  { name: "Node.js", category: "Runtime", versions: "16 – 26" },
-  { name: "MariaDB", category: "Database", versions: "11.4 LTS" },
-  { name: "PostgreSQL", category: "Database", versions: "16 / 17" },
-  { name: "Redis / Valkey", category: "Cache", versions: "7.4 / 8.0" },
-  { name: "Mailpit", category: "Mail", versions: "1.21+" },
-  { name: "cloudflared", category: "Tunnel", versions: "Latest" },
-];
+const KIND_LABELS: Record<string, string> = {
+  php: "PHP",
+  node: "Node.js",
+  caddy: "Caddy",
+  mariadb: "MariaDB",
+  postgres: "PostgreSQL",
+  redis: "Redis",
+  mailpit: "Mailpit",
+  cloudflared: "cloudflared",
+};
+
+function megabytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function AppStorePage() {
-  const { data: installed, isLoading, isError, error } = useInstalledRuntimes();
+  const available = useAvailableRuntimes();
+  const installed = useInstalledRuntimes();
+  const { installRuntime, uninstallRuntime, setDefaultRuntime } = useRuntimeActions();
+
+  const [active, setActive] = useState<ManifestArtifact | null>(null);
+  const [progress, setProgress] = useState<{ downloaded: number; total: number } | null>(null);
+  const [installError, setInstallError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unlisten = ipc.onRuntimeInstallProgress((payload) => {
+      setProgress({ downloaded: payload.downloaded_bytes, total: payload.total_bytes });
+    });
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
+
+  const handleInstall = (artifact: ManifestArtifact) => {
+    setInstallError(null);
+    setProgress(null);
+    setActive(artifact);
+    installRuntime.mutate(
+      { kind: artifact.kind, version: artifact.version },
+      {
+        onError: (error) =>
+          setInstallError(error instanceof Error ? error.message : "Install failed"),
+        onSettled: () => {
+          setActive(null);
+          setProgress(null);
+        },
+      }
+    );
+  };
+
+  const isInstalled = (artifact: ManifestArtifact) =>
+    (installed.data ?? []).some(
+      (rt) => rt.kind === artifact.kind && rt.version === artifact.version
+    );
+
+  const percent =
+    progress && progress.total > 0
+      ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
+      : 0;
 
   return (
     <div className="space-y-6">
@@ -23,7 +77,8 @@ export function AppStorePage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">App Store</h1>
           <p className="text-sm text-muted-foreground">
-            SHA-256 verified runtimes and servers installed strictly into OpenDEV's app data directory.
+            SHA-256 verified runtimes and servers installed strictly into OpenDEV&apos;s app data
+            directory.
           </p>
         </div>
         <Badge variant="success">
@@ -32,59 +87,142 @@ export function AppStorePage() {
         </Badge>
       </div>
 
-      {isLoading ? (
-        <p className="text-sm text-muted-foreground">Checking installed runtimes...</p>
-      ) : isError ? (
+      {installError ? (
         <Card>
-          <CardContent className="p-6 text-sm text-destructive">
-            Failed to load runtimes: {error instanceof Error ? error.message : "Unknown error"}
-          </CardContent>
+          <CardContent className="p-4 text-sm text-destructive">{installError}</CardContent>
         </Card>
-      ) : (
-        <Card>
-          <CardHeader>
-            <CardTitle>Installed Runtimes ({(installed ?? []).length})</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {(installed ?? []).length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No runtimes installed yet. Manifest downloads activate in Milestone 2.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {(installed ?? []).map((rt) => (
-                  <div
-                    key={rt.id}
-                    className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"
-                  >
-                    <span className="font-medium uppercase">
-                      {rt.kind} {rt.version}
-                    </span>
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {rt.install_path}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+      ) : null}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {PLANNED_CATALOG.map((item) => (
-          <Card key={item.name}>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle>{item.name}</CardTitle>
-              <Package className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent className="space-y-2">
-              <div className="text-xs text-muted-foreground">{item.category}</div>
-              <Badge variant="muted">{item.versions}</Badge>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>Available for this platform</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {available.isLoading ? (
+            <p className="text-sm text-muted-foreground">Reading runtime manifest...</p>
+          ) : available.isError ? (
+            <p className="text-sm text-destructive">
+              Failed to load manifest:{" "}
+              {available.error instanceof Error ? available.error.message : "Unknown error"}
+            </p>
+          ) : (available.data ?? []).length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              The manifest has no artifacts for this OS and architecture yet.
+            </p>
+          ) : (
+            (available.data ?? []).map((artifact) => {
+              const installing =
+                active?.kind === artifact.kind && active.version === artifact.version;
+              return (
+                <div
+                  key={`${artifact.kind}-${artifact.version}`}
+                  className="rounded-md border px-3 py-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                    <div className="flex items-center gap-2">
+                      <Package className="h-4 w-4 text-muted-foreground" />
+                      <span className="font-medium">
+                        {KIND_LABELS[artifact.kind] ?? artifact.kind}
+                      </span>
+                      <Badge variant="muted" className="font-mono">
+                        {artifact.version}
+                      </Badge>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {artifact.arch} · {megabytes(artifact.size_bytes)}
+                      </span>
+                    </div>
+                    {isInstalled(artifact) ? (
+                      <Badge variant="success">Installed</Badge>
+                    ) : (
+                      <Button
+                        size="sm"
+                        disabled={installRuntime.isPending}
+                        onClick={() => handleInstall(artifact)}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Install
+                      </Button>
+                    )}
+                  </div>
+                  {installing ? (
+                    <div className="mt-2 space-y-1">
+                      <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className="h-full bg-primary transition-all"
+                          style={{ width: `${percent}%` }}
+                        />
+                      </div>
+                      <p className="font-mono text-[11px] text-muted-foreground">
+                        {progress
+                          ? `${megabytes(progress.downloaded)} / ${megabytes(progress.total)} (${percent}%)`
+                          : "starting download..."}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Installed Runtimes ({(installed.data ?? []).length})</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {installed.isLoading ? (
+            <p className="text-sm text-muted-foreground">Checking installed runtimes...</p>
+          ) : installed.isError ? (
+            <p className="text-sm text-destructive">
+              Failed to load runtimes:{" "}
+              {installed.error instanceof Error ? installed.error.message : "Unknown error"}
+            </p>
+          ) : (installed.data ?? []).length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Nothing installed yet. Pick a runtime above to download and verify it.
+            </p>
+          ) : (
+            (installed.data ?? []).map((runtime) => (
+              <div
+                key={runtime.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="font-medium uppercase">
+                    {KIND_LABELS[runtime.kind] ?? runtime.kind} {runtime.version}
+                  </span>
+                  {runtime.is_default ? <Badge variant="default">Default</Badge> : null}
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {runtime.install_path}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {runtime.is_default ? null : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={setDefaultRuntime.isPending}
+                      onClick={() => setDefaultRuntime.mutate(runtime.id)}
+                    >
+                      Set default
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Uninstall ${runtime.id}`}
+                    disabled={uninstallRuntime.isPending}
+                    onClick={() => uninstallRuntime.mutate(runtime.id)}
+                  >
+                    <Trash2 className="h-4 w-4 text-destructive" />
+                  </Button>
+                </div>
+              </div>
+            ))
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

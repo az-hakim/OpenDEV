@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import type { CreateSiteInput, ThemePreference, AppSettings } from "@/bindings";
+import type { CreateSiteInput, RuntimeKind, ThemePreference, AppSettings } from "@/bindings";
 import { ipc } from "@/lib/ipc";
 
 export function useAppInfo() {
@@ -109,6 +109,45 @@ export function useInstalledRuntimes() {
     queryKey: ["runtimes"],
     queryFn: () => ipc.listInstalledRuntimes(),
   });
+}
+
+export function useAvailableRuntimes() {
+  return useQuery({
+    queryKey: ["availableRuntimes"],
+    queryFn: () => ipc.getAvailableRuntimes(),
+    staleTime: Infinity,
+  });
+}
+
+export function useRuntimeActions() {
+  const queryClient = useQueryClient();
+
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ["runtimes"] });
+  };
+
+  const installRuntime = useMutation({
+    mutationFn: ({
+      kind,
+      version,
+    }: {
+      kind: RuntimeKind;
+      version: string;
+    }) => ipc.installRuntime(kind, version),
+    onSuccess: invalidate,
+  });
+
+  const uninstallRuntime = useMutation({
+    mutationFn: (runtimeId: string) => ipc.uninstallRuntime(runtimeId),
+    onSuccess: invalidate,
+  });
+
+  const setDefaultRuntime = useMutation({
+    mutationFn: (runtimeId: string) => ipc.setDefaultRuntime(runtimeId),
+    onSuccess: invalidate,
+  });
+
+  return { installRuntime, uninstallRuntime, setDefaultRuntime };
 }
 
 export function useSettings() {

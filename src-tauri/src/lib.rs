@@ -11,7 +11,9 @@ use tauri::Manager;
 use tauri_specta::{collect_commands, collect_events, Builder, Event};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use crate::events::{ProcessLogEvent, ServiceStatusChangedEvent, SystemMetricsEvent};
+use crate::events::{
+    ProcessLogEvent, RuntimeInstallProgressEvent, ServiceStatusChangedEvent, SystemMetricsEvent,
+};
 use crate::state::{collect_health_snapshot, AppState};
 
 fn build_specta() -> Builder<tauri::Wry> {
@@ -33,11 +35,16 @@ fn build_specta() -> Builder<tauri::Wry> {
             commands::get_settings,
             commands::save_settings,
             commands::set_theme,
+            commands::get_available_runtimes,
+            commands::install_runtime,
+            commands::uninstall_runtime,
+            commands::set_default_runtime,
         ])
         .events(collect_events![
             ServiceStatusChangedEvent,
             ProcessLogEvent,
             SystemMetricsEvent,
+            RuntimeInstallProgressEvent,
         ])
 }
 

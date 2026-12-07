@@ -8,7 +8,9 @@ import {
   type InstalledRuntime,
   type IpcError,
   type LogEntry,
+  type ManifestArtifact,
   type Result,
+  type RuntimeKind,
   type ServiceRecord,
   type SiteRecord,
   type SystemHealth,
@@ -87,6 +89,22 @@ export const ipc = {
     return unwrap(await commands.listInstalledRuntimes());
   },
 
+  async getAvailableRuntimes(): Promise<ManifestArtifact[]> {
+    return unwrap(await commands.getAvailableRuntimes());
+  },
+
+  async installRuntime(kind: RuntimeKind, version: string): Promise<InstalledRuntime> {
+    return unwrap(await commands.installRuntime(kind, version));
+  },
+
+  async uninstallRuntime(runtimeId: string): Promise<void> {
+    unwrap(await commands.uninstallRuntime(runtimeId));
+  },
+
+  async setDefaultRuntime(runtimeId: string): Promise<void> {
+    unwrap(await commands.setDefaultRuntime(runtimeId));
+  },
+
   async listDatabaseConnections(): Promise<DbConnectionInfo[]> {
     return unwrap(await commands.listDatabaseConnections());
   },
@@ -122,6 +140,18 @@ export const ipc = {
   onSystemMetrics(handler: (health: SystemHealth) => void) {
     return events.systemMetricsEvent.listen((event) =>
       handler(event.payload.health)
+    );
+  },
+
+  onRuntimeInstallProgress(
+    handler: (payload: {
+      artifact_id: string;
+      downloaded_bytes: number;
+      total_bytes: number;
+    }) => void
+  ) {
+    return events.runtimeInstallProgressEvent.listen((event) =>
+      handler(event.payload)
     );
   },
 };

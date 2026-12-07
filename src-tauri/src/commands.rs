@@ -1,14 +1,15 @@
 use devpanel_core::{
-    AppInfo, AppSettings, CreateSiteInput, InstalledRuntime, IpcError, LogEntry, OsKind,
+    AppInfo, AppSettings, CoreError, CreateSiteInput, InstalledRuntime, IpcError, LogEntry, OsKind,
     RestartPolicy, ServiceRecord, ServiceStatus, SiteRecord, SystemHealth, ThemePreference,
 };
 use devpanel_db::{default_connection_info, DbConnectionInfo, DbEngine};
 use devpanel_net::generate_caddyfile;
+use devpanel_runtimes::{install_artifact, ManifestArtifact, RuntimeManifest};
 use devpanel_services::ProcessSpec;
 use tauri::{AppHandle, State};
 use tauri_specta::Event;
 
-use crate::events::ServiceStatusChangedEvent;
+use crate::events::{RuntimeInstallProgressEvent, ServiceStatusChangedEvent};
 use crate::state::{collect_health_snapshot, AppState};
 
 /// Return application metadata and resolved OS paths.
@@ -264,6 +265,126 @@ pub async fn set_theme(
 ) -> Result<AppSettings, IpcError> {
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || db.set_theme(theme))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)
+}
+
+fn load_manifest(state: &AppState) -> Result<RuntimeManifest, IpcError> {
+    RuntimeManifest::load_or_builtin(&state.paths.runtimes_dir().join("manifest.json"))
+        .map_err(|e| IpcError::new("MANIFEST_ERROR", e.to_string()))
+}
+
+/// List runtime artifacts available for this OS and CPU architecture.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_available_runtimes(
+    state: State<'_, AppState>,
+) -> Result<Vec<ManifestArtifact>, IpcError> {
+    let manifest = load_manifest(state.inner())?;
+    Ok(manifest
+        .for_platform(state.os, std::env::consts::ARCH)
+        .into_iter()
+        .cloned()
+        .collect())
+}
+
+/// Download, SHA-256 verify, extract, and record a runtime artifact.
+#[tauri::command]
+#[specta::specta]
+pub async fn install_runtime(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    kind: devpanel_core::RuntimeKind,
+    version: String,
+) -> Result<InstalledRuntime, IpcError> {
+    let artifact = load_manifest(state.inner())?
+        .for_platform(state.os, std::env::consts::ARCH)
+        .into_iter()
+        .find(|a| a.kind == kind && a.version == version)
+        .cloned()
+        .ok_or_else(|| {
+            IpcError::new(
+                "ARTIFACT_NOT_FOUND",
+                format!(
+                    "{} {version} is not available for this platform",
+                    kind.as_str()
+                ),
+            )
+        })?;
+
+    let handle = app.clone();
+    let event_id = artifact.id();
+    let runtime = install_artifact(
+        &state.paths.runtimes_dir(),
+        &artifact,
+        move |downloaded, total| {
+            let _ = RuntimeInstallProgressEvent {
+                artifact_id: event_id.clone(),
+                downloaded_bytes: downloaded,
+                total_bytes: total,
+            }
+            .emit(&handle);
+        },
+    )
+    .await
+    .map_err(|e| IpcError::new("INSTALL_ERROR", e.to_string()))?;
+
+    let db = state.db.clone();
+    let record = runtime;
+    tokio::task::spawn_blocking(move || -> Result<InstalledRuntime, CoreError> {
+        db.upsert_runtime(&record)?;
+        let has_default = db
+            .list_runtimes()?
+            .iter()
+            .any(|r| r.kind == record.kind && r.is_default);
+        if !has_default {
+            db.set_default_runtime(&record.id)?;
+        }
+        db.find_runtime(&record.id)
+    })
+    .await
+    .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+    .map_err(IpcError::from)
+}
+
+/// Delete an installed runtime from disk and SQLite.
+#[tauri::command]
+#[specta::specta]
+pub async fn uninstall_runtime(
+    state: State<'_, AppState>,
+    runtime_id: String,
+) -> Result<(), IpcError> {
+    let db = state.db.clone();
+    let lookup = db.clone();
+    let lookup_id = runtime_id.clone();
+    let runtime = tokio::task::spawn_blocking(move || lookup.find_runtime(&lookup_id))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)?;
+
+    let install_path = std::path::PathBuf::from(&runtime.install_path);
+    if install_path.exists() {
+        tokio::fs::remove_dir_all(&install_path)
+            .await
+            .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
+    }
+
+    tokio::task::spawn_blocking(move || db.delete_runtime(&runtime_id))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)
+}
+
+/// Mark an installed runtime as the default version for its kind.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_default_runtime(
+    state: State<'_, AppState>,
+    runtime_id: String,
+) -> Result<(), IpcError> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.set_default_runtime(&runtime_id))
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
         .map_err(IpcError::from)
