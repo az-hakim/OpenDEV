@@ -218,15 +218,18 @@ mod tests {
             upstream: "http://127.0.0.1:3000".to_string(),
             created_at: "2026-12-07T00:00:00Z".to_string(),
         }];
-        let runtimes = vec![runtime("php-8.3", "8.3.0", false), runtime("php-8.4", "8.4.0", true)];
+        let runtimes = vec![
+            runtime("php-8.3", "8.3.0", false),
+            runtime("php-8.4", "8.4.0", true),
+        ];
 
-        let profile = EnvironmentProfile::from_state(
-            AppSettings::default(),
-            &[site()],
-            &routes,
-            &runtimes,
+        let profile =
+            EnvironmentProfile::from_state(AppSettings::default(), &[site()], &routes, &runtimes);
+        assert_eq!(
+            profile.runtimes.len(),
+            1,
+            "only default runtimes are pinned"
         );
-        assert_eq!(profile.runtimes.len(), 1, "only default runtimes are pinned");
         assert_eq!(profile.sites[0].name, "Shop");
 
         let json = profile.to_json().expect("serialize profile");

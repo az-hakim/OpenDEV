@@ -491,9 +491,11 @@ impl AppDatabase {
         for site in &profile.sites {
             let exists: bool = self.with_conn(|conn| {
                 Ok(conn
-                    .query_row("SELECT 1 FROM sites WHERE domain = ?1", [&site.domain], |_| {
-                        Ok(true)
-                    })
+                    .query_row(
+                        "SELECT 1 FROM sites WHERE domain = ?1",
+                        [&site.domain],
+                        |_| Ok(true),
+                    )
                     .optional()?
                     .unwrap_or(false))
             })?;
@@ -536,9 +538,11 @@ impl AppDatabase {
                     self.set_default_runtime(&runtime.id)?;
                     summary.defaults_applied += 1;
                 }
-                None => summary
-                    .runtimes_missing
-                    .push(format!("{} {}", pin.kind.as_str(), pin.version)),
+                None => {
+                    summary
+                        .runtimes_missing
+                        .push(format!("{} {}", pin.kind.as_str(), pin.version))
+                }
             }
         }
 
