@@ -1,0 +1,48 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+target/
+src-tauri/target/
+src-tauri/gen/
+*.tsbuildinfo
+
+# Tauri & bundle artifacts
+*.AppImage
+*.deb
+*.rpm
+*.msi
+*.exe
+*.dmg
+*.app/
+*.sig
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+
+# IDE & OS
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs & temporary files
+*.log
+npm-debug.log*
+*.sqlite
+*.db
+.tmp/
+scratch/

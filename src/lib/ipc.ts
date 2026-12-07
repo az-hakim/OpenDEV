@@ -1,0 +1,127 @@
+import {
+  commands,
+  events,
+  type AppInfo,
+  type AppSettings,
+  type CreateSiteInput,
+  type DbConnectionInfo,
+  type InstalledRuntime,
+  type IpcError,
+  type LogEntry,
+  type Result,
+  type ServiceRecord,
+  type SiteRecord,
+  type SystemHealth,
+  type ThemePreference,
+} from "@/bindings";
+
+export class IpcClientError extends Error {
+  readonly code: string;
+
+  constructor(err: IpcError) {
+    super(err.message);
+    this.name = "IpcClientError";
+    this.code = err.code;
+  }
+}
+
+function unwrap<T>(res: Result<T, IpcError>): T {
+  if (res.status === "ok") {
+    return res.data;
+  }
+  throw new IpcClientError(res.error);
+}
+
+export const ipc = {
+  async getAppInfo(): Promise<AppInfo> {
+    return unwrap(await commands.getAppInfo());
+  },
+
+  async getSystemHealth(): Promise<SystemHealth> {
+    return unwrap(await commands.getSystemHealth());
+  },
+
+  async listServices(): Promise<ServiceRecord[]> {
+    return unwrap(await commands.listServices());
+  },
+
+  async setServiceAutoStart(
+    serviceId: string,
+    autoStart: boolean
+  ): Promise<void> {
+    unwrap(await commands.setServiceAutoStart(serviceId, autoStart));
+  },
+
+  async startSupervisorProbe(serviceId: string): Promise<number> {
+    return unwrap(await commands.startSupervisorProbe(serviceId));
+  },
+
+  async stopSupervisedService(serviceId: string): Promise<void> {
+    unwrap(await commands.stopSupervisedService(serviceId));
+  },
+
+  async getRecentLogs(
+    serviceId: string | null,
+    limit: number
+  ): Promise<LogEntry[]> {
+    return unwrap(await commands.getRecentLogs(serviceId, limit));
+  },
+
+  async listSites(): Promise<SiteRecord[]> {
+    return unwrap(await commands.listSites());
+  },
+
+  async createSite(input: CreateSiteInput): Promise<SiteRecord> {
+    return unwrap(await commands.createSite(input));
+  },
+
+  async deleteSite(siteId: string): Promise<void> {
+    unwrap(await commands.deleteSite(siteId));
+  },
+
+  async previewCaddyfile(): Promise<string> {
+    return unwrap(await commands.previewCaddyfile());
+  },
+
+  async listInstalledRuntimes(): Promise<InstalledRuntime[]> {
+    return unwrap(await commands.listInstalledRuntimes());
+  },
+
+  async listDatabaseConnections(): Promise<DbConnectionInfo[]> {
+    return unwrap(await commands.listDatabaseConnections());
+  },
+
+  async getSettings(): Promise<AppSettings> {
+    return unwrap(await commands.getSettings());
+  },
+
+  async saveSettings(settings: AppSettings): Promise<AppSettings> {
+    return unwrap(await commands.saveSettings(settings));
+  },
+
+  async setTheme(theme: ThemePreference): Promise<AppSettings> {
+    return unwrap(await commands.setTheme(theme));
+  },
+
+  onServiceStatusChanged(
+    handler: (payload: {
+      service_id: string;
+      status: ServiceRecord["status"];
+      pid: number | null;
+    }) => void
+  ) {
+    return events.serviceStatusChangedEvent.listen((event) =>
+      handler(event.payload)
+    );
+  },
+
+  onProcessLog(handler: (entry: LogEntry) => void) {
+    return events.processLogEvent.listen((event) => handler(event.payload.entry));
+  },
+
+  onSystemMetrics(handler: (health: SystemHealth) => void) {
+    return events.systemMetricsEvent.listen((event) =>
+      handler(event.payload.health)
+    );
+  },
+};

@@ -1,0 +1,215 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v0.1.0)"
+        required: false
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release-prep:
+    name: Prepare Release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine tag
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ensure GitHub Release exists before parallel matrix uploads
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --target "${{ github.sha }}" \
+              --title "OpenDEV $TAG" \
+              --notes "Cross-platform desktop builds for Windows (MSI, NSIS), macOS (DMG, App), and Linux (Fedora RPM, Ubuntu DEB, AppImage)." \
+              --prerelease
+          fi
+
+  build-windows:
+    name: Build Windows (MSI + NSIS)
+    needs: release-prep
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build Tauri bundle (Windows)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ needs.release-prep.outputs.tag }}
+          releaseName: "OpenDEV ${{ needs.release-prep.outputs.tag }}"
+          releaseBody: "Cross-platform desktop builds for Windows, macOS, and Linux (Fedora RPM, Ubuntu DEB, AppImage)."
+          releaseDraft: false
+          prerelease: true
+          args: --bundles msi,nsis
+
+  build-macos:
+    name: Build macOS (${{ matrix.target }})
+    needs: release-prep
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build Tauri bundle (macOS ${{ matrix.target }})
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ needs.release-prep.outputs.tag }}
+          releaseName: "OpenDEV ${{ needs.release-prep.outputs.tag }}"
+          releaseDraft: false
+          prerelease: true
+          args: --target ${{ matrix.target }} --bundles dmg,app
+
+  build-ubuntu:
+    name: Build Linux (DEB + AppImage)
+    needs: release-prep
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libxdo-dev \
+            libssl-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build Tauri bundle (DEB + AppImage)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        with:
+          tagName: ${{ needs.release-prep.outputs.tag }}
+          releaseName: "OpenDEV ${{ needs.release-prep.outputs.tag }}"
+          releaseDraft: false
+          prerelease: true
+          args: --bundles deb,appimage
+
+  build-fedora:
+    name: Build Fedora (RPM)
+    needs: release-prep
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+    steps:
+      - name: Install Fedora system dependencies
+        run: |
+          dnf -y install --setopt=install_weak_deps=False --setopt=max_parallel_downloads=10 \
+            webkit2gtk4.1-devel \
+            openssl-devel \
+            curl \
+            wget \
+            file \
+            libappindicator-gtk3-devel \
+            librsvg2-devel \
+            libxdo-devel \
+            rpm-build \
+            gcc \
+            gcc-c++ \
+            make \
+            pkgconf-pkg-config \
+            nodejs \
+            npm \
+            git \
+            desktop-file-utils
+          dnf clean all
+
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build Tauri bundle (Fedora RPM)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ needs.release-prep.outputs.tag }}
+          releaseName: "OpenDEV ${{ needs.release-prep.outputs.tag }}"
+          releaseDraft: false
+          prerelease: true
+          args: --bundles rpm

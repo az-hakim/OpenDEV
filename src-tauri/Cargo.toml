@@ -1,0 +1,86 @@
+[workspace]
+resolver = "2"
+members = [
+    ".",
+    "crates/devpanel-core",
+    "crates/devpanel-platform",
+    "crates/devpanel-services",
+    "crates/devpanel-runtimes",
+    "crates/devpanel-net",
+    "crates/devpanel-db",
+    "crates/devpanel-migrate",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1"
+async-trait = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+directories = "6"
+hex = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+specta = { version = "=2.0.0-rc.22", features = ["derive", "chrono"] }
+specta-typescript = "=0.0.9"
+sysinfo = "0.33"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-build = { version = "2", features = [] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-single-instance = "2"
+tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[package]
+name = "opendev"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OpenDEV — Cross-platform local development environment and control panel"
+
+[lib]
+name = "opendev_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
+[dependencies]
+anyhow = { workspace = true }
+chrono = { workspace = true }
+devpanel-core = { path = "crates/devpanel-core" }
+devpanel-db = { path = "crates/devpanel-db" }
+devpanel-net = { path = "crates/devpanel-net" }
+devpanel-platform = { path = "crates/devpanel-platform" }
+devpanel-services = { path = "crates/devpanel-services" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+specta = { workspace = true }
+specta-typescript = { workspace = true }
+sysinfo = { workspace = true }
+tauri = { workspace = true }
+tauri-plugin-autostart = { workspace = true }
+tauri-plugin-dialog = { workspace = true }
+tauri-plugin-fs = { workspace = true }
+tauri-plugin-shell = { workspace = true }
+tauri-plugin-single-instance = { workspace = true }
+tauri-specta = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

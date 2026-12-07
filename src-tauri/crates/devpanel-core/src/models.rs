@@ -1,0 +1,313 @@
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+/// Supported operating systems.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum OsKind {
+    /// Microsoft Windows 10/11.
+    Windows,
+    /// Apple macOS.
+    MacOs,
+    /// Linux (Fedora, Ubuntu, etc.).
+    Linux,
+}
+
+/// Managed service category.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ServiceKind {
+    /// Caddy reverse proxy.
+    Caddy,
+    /// MariaDB / MySQL database server.
+    MariaDb,
+    /// PostgreSQL database server.
+    Postgres,
+    /// Redis / Valkey in-memory store.
+    Redis,
+    /// Local SMTP mail catcher.
+    Mailpit,
+    /// Local `.test` DNS server.
+    Dns,
+    /// Custom or test supervised process.
+    Custom,
+}
+
+/// Lifecycle state of a managed service.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceStatus {
+    /// Installed and not running.
+    Stopped,
+    /// Spawned and awaiting health check.
+    Starting,
+    /// Running and healthy.
+    Running,
+    /// Shutting down gracefully.
+    Stopping,
+    /// Exited unexpectedly or failed health check.
+    Error,
+    /// Binary not yet installed via App Store.
+    NotInstalled,
+}
+
+/// Supervisor restart policy when a child process exits unexpectedly.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RestartPolicy {
+    /// Never restart automatically.
+    Never,
+    /// Restart only if the exit code is non-zero.
+    OnFailure,
+    /// Always restart unless explicitly stopped by the user.
+    Always,
+}
+
+/// Persisted and live state of a managed service.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct ServiceRecord {
+    /// Unique identifier (e.g. `caddy`, `mariadb`).
+    pub id: String,
+    /// Human-readable display name.
+    pub name: String,
+    /// Service category.
+    pub kind: ServiceKind,
+    /// Current runtime status.
+    pub status: ServiceStatus,
+    /// Localhost port the service binds to (`127.0.0.1:<port>`).
+    pub port: u16,
+    /// Installed version string, if known.
+    pub version: Option<String>,
+    /// Whether to start automatically when OpenDEV boots.
+    pub auto_start: bool,
+    /// Restart behavior if the process exits unexpectedly.
+    pub restart_policy: RestartPolicy,
+    /// Active OS process ID when running.
+    pub pid: Option<u32>,
+    /// Path to the service log file.
+    pub log_path: Option<String>,
+}
+
+/// A local project site served by OpenDEV.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct SiteRecord {
+    /// Unique identifier (UUID).
+    pub id: String,
+    /// Short project name.
+    pub name: String,
+    /// Local domain (e.g. `myapp.test`).
+    pub domain: String,
+    /// Absolute path to the project directory.
+    pub path: String,
+    /// Relative or absolute document root (e.g. `public`).
+    pub document_root: String,
+    /// Selected PHP version override, if any.
+    pub php_version: Option<String>,
+    /// Selected Node.js version override, if any.
+    pub node_version: Option<String>,
+    /// Whether local HTTPS is enabled for this site.
+    pub https_enabled: bool,
+    /// Whether Xdebug is enabled for this site.
+    pub xdebug_enabled: bool,
+    /// ISO-8601 creation timestamp.
+    pub created_at: String,
+}
+
+/// Request payload for registering a new site.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct CreateSiteInput {
+    /// Short project name.
+    pub name: String,
+    /// Local domain (defaults to `<slug>.test` if omitted/empty).
+    pub domain: String,
+    /// Absolute path to project folder.
+    pub path: String,
+    /// Document root relative to project folder (e.g. `public` or `.`).
+    pub document_root: String,
+    /// Optional PHP version.
+    pub php_version: Option<String>,
+    /// Optional Node.js version.
+    pub node_version: Option<String>,
+    /// Enable HTTPS via local CA.
+    pub https_enabled: bool,
+}
+
+/// Installable runtime or tool category.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RuntimeKind {
+    /// PHP interpreter / FPM.
+    Php,
+    /// Node.js runtime.
+    Node,
+    /// Caddy web server.
+    Caddy,
+    /// MariaDB database server.
+    MariaDb,
+    /// PostgreSQL database server.
+    Postgres,
+    /// Redis / Valkey server.
+    Redis,
+    /// Mailpit SMTP catcher.
+    Mailpit,
+    /// Cloudflare tunnel binary.
+    Cloudflared,
+}
+
+/// Record of an installed runtime/tool stored in SQLite.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct InstalledRuntime {
+    /// Unique identifier.
+    pub id: String,
+    /// Runtime category.
+    pub kind: RuntimeKind,
+    /// Semantic version string.
+    pub version: String,
+    /// Installation directory inside OpenDEV's runtimes folder.
+    pub install_path: String,
+    /// Verified SHA-256 checksum.
+    pub sha256: String,
+    /// Whether this version is the active global default for its kind.
+    pub is_default: bool,
+    /// ISO-8601 install timestamp.
+    pub installed_at: String,
+}
+
+/// Application theme preference.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreference {
+    /// Dark theme.
+    Dark,
+    /// Light theme.
+    Light,
+    /// Follow OS appearance.
+    System,
+}
+
+/// Persisted global application settings.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct AppSettings {
+    /// UI color theme.
+    pub theme: ThemePreference,
+    /// Default local TLD for sites (default: `test`).
+    pub default_tld: String,
+    /// Restore stopped conflicting services when OpenDEV exits.
+    pub restore_conflicts_on_exit: bool,
+    /// Launch OpenDEV automatically at OS login.
+    pub launch_at_login: bool,
+    /// Start services marked `auto_start` when OpenDEV opens.
+    pub auto_start_services: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: ThemePreference::Dark,
+            default_tld: "test".to_string(),
+            restore_conflicts_on_exit: true,
+            launch_at_login: false,
+            auto_start_services: true,
+        }
+    }
+}
+
+/// Rollback record storing prior OS state before a privileged or system-level change.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct RollbackEntry {
+    /// Unique identifier.
+    pub id: String,
+    /// Action category (e.g. `hosts`, `dns`, `trust_store`, `service_stop`).
+    pub action_kind: String,
+    /// Affected target (e.g. systemd unit name, resolver file path).
+    pub target: String,
+    /// JSON-serialized prior state for clean restoration.
+    pub before_state_json: String,
+    /// ISO-8601 timestamp.
+    pub created_at: String,
+}
+
+/// Live host telemetry and summary counts for the Overview dashboard.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+pub struct SystemHealth {
+    /// Global CPU utilization percentage (0.0 - 100.0).
+    pub cpu_usage_percent: f32,
+    /// Used RAM in MiB.
+    pub memory_used_mb: u64,
+    /// Total RAM in MiB.
+    pub memory_total_mb: u64,
+    /// Used disk space on primary volume in GiB.
+    pub disk_used_gb: u64,
+    /// Total disk space on primary volume in GiB.
+    pub disk_total_gb: u64,
+    /// Host uptime in seconds.
+    pub uptime_secs: u64,
+    /// Composite health score (0 - 100).
+    pub health_score: u8,
+    /// Count of services currently in `Running` state.
+    pub running_services: u32,
+    /// Count of installed services currently stopped.
+    pub stopped_services: u32,
+    /// Count of services not yet installed.
+    pub not_installed_services: u32,
+    /// Host operating system description.
+    pub os_name: String,
+    /// CPU architecture.
+    pub arch: String,
+}
+
+/// Origin stream of a captured log line.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum LogStream {
+    /// Child process standard output.
+    Stdout,
+    /// Child process standard error.
+    Stderr,
+    /// Supervisor lifecycle or health event.
+    System,
+}
+
+/// Severity level of a log entry.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    /// Informational message.
+    Info,
+    /// Warning condition.
+    Warn,
+    /// Error condition.
+    Error,
+}
+
+/// Structured log line emitted by the process supervisor or core services.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct LogEntry {
+    /// ISO-8601 timestamp.
+    pub timestamp: String,
+    /// Service or site ID.
+    pub service_id: String,
+    /// Source stream.
+    pub stream: LogStream,
+    /// Parsed or assigned severity level.
+    pub level: LogLevel,
+    /// Raw log line text.
+    pub message: String,
+}
+
+/// Diagnostic application info returned to the UI.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct AppInfo {
+    /// Application name (`OpenDEV`).
+    pub name: String,
+    /// Application semantic version.
+    pub version: String,
+    /// Detected operating system.
+    pub os: OsKind,
+    /// Application local data directory path.
+    pub data_dir: String,
+    /// Application configuration directory path.
+    pub config_dir: String,
+    /// SQLite database file path.
+    pub db_path: String,
+}

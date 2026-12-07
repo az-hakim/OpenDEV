@@ -1,0 +1,96 @@
+//! Local `.test` DNS, Caddy reverse proxy configuration, local TLS CA, tunnels, and Conflict Guard.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use devpanel_core::SiteRecord;
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use thiserror::Error;
+
+/// Networking, DNS, TLS, and Conflict Guard errors.
+#[derive(Debug, Error)]
+pub enum NetError {
+    /// Invalid site or network configuration.
+    #[error("invalid network configuration: {0}")]
+    InvalidConfig(String),
+}
+
+/// Detected owner of a conflicting local TCP port.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct PortConflict {
+    /// Conflicting TCP port.
+    pub port: u16,
+    /// Process ID holding the port, if visible.
+    pub pid: Option<u32>,
+    /// Process or system unit name (e.g. `httpd`, `mysqld`, `W3SVC`).
+    pub owner_name: String,
+    /// Whether stopping it requires OS elevation.
+    pub requires_elevation: bool,
+}
+
+/// Generate a Caddyfile binding strictly to `127.0.0.1` for all configured sites.
+#[must_use]
+pub fn generate_caddyfile(sites: &[SiteRecord], http_port: u16, https_port: u16) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "{{");
+    let _ = writeln!(out, "\tadmin 127.0.0.1:2019");
+    let _ = writeln!(out, "\thttp_port {http_port}");
+    let _ = writeln!(out, "\thttps_port {https_port}");
+    let _ = writeln!(out, "\tlocal_certs");
+    let _ = writeln!(out, "}}");
+    let _ = writeln!(out);
+
+    for site in sites {
+        let scheme = if site.https_enabled { "https" } else { "http" };
+        let root_path = Path::new(&site.path).join(&site.document_root);
+        let _ = writeln!(out, "{scheme}://{} {{", site.domain);
+        let _ = writeln!(out, "\tbind 127.0.0.1");
+        let _ = writeln!(out, "\troot * \"{}\"", root_path.display());
+        let _ = writeln!(out, "\tencode gzip zstd");
+        let _ = writeln!(out, "\tfile_server");
+        let _ = writeln!(out, "}}");
+        let _ = writeln!(out);
+    }
+
+    out
+}
+
+/// Validate that a bind address targets localhost only (`127.0.0.1` or `::1`).
+pub fn ensure_localhost_bind(addr: &str) -> Result<(), NetError> {
+    let trimmed = addr.trim();
+    if trimmed == "127.0.0.1" || trimmed == "::1" || trimmed == "localhost" {
+        Ok(())
+    } else {
+        Err(NetError::InvalidConfig(format!(
+            "managed services must bind to localhost only, got '{trimmed}'"
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caddyfile_binds_localhost_only() {
+        let sites = vec![SiteRecord {
+            id: "1".to_string(),
+            name: "Blog".to_string(),
+            domain: "blog.test".to_string(),
+            path: "/srv/blog".to_string(),
+            document_root: "public".to_string(),
+            php_version: Some("8.3".to_string()),
+            node_version: None,
+            https_enabled: true,
+            xdebug_enabled: false,
+            created_at: "2026-12-07T00:00:00Z".to_string(),
+        }];
+        let cfg = generate_caddyfile(&sites, 8080, 8443);
+        assert!(cfg.contains("admin 127.0.0.1:2019"));
+        assert!(cfg.contains("https://blog.test"));
+        assert!(cfg.contains("bind 127.0.0.1"));
+        assert!(ensure_localhost_bind("127.0.0.1").is_ok());
+        assert!(ensure_localhost_bind("0.0.0.0").is_err());
+    }
+}

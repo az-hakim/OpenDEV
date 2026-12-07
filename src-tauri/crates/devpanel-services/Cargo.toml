@@ -1,0 +1,17 @@
+[package]
+name = "devpanel-services"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+devpanel-core = { path = "../devpanel-core" }
+devpanel-platform = { path = "../devpanel-platform" }
+serde = { workspace = true }
+specta = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
