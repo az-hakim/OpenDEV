@@ -45,6 +45,7 @@ impl AppPaths {
             &self.runtimes_dir(),
             &self.certs_dir(),
             &self.sites_dir(),
+            &self.projects_dir(),
             &self.backups_dir(),
         ] {
             std::fs::create_dir_all(dir)?;
@@ -94,6 +95,12 @@ impl AppPaths {
         self.data_dir.join("backups")
     }
 
+    /// Directory where cloned Git projects are checked out.
+    #[must_use]
+    pub fn projects_dir(&self) -> PathBuf {
+        self.data_dir.join("projects")
+    }
+
     /// Path to the application SQLite database.
     #[must_use]
     pub fn db_path(&self) -> PathBuf {
@@ -117,6 +124,7 @@ mod tests {
         assert!(paths.runtimes_dir().exists());
         assert!(paths.certs_dir().exists());
         assert!(paths.sites_dir().exists());
+        assert!(paths.projects_dir().exists());
         assert!(paths.backups_dir().exists());
         assert_eq!(
             paths.db_path(),

@@ -46,6 +46,9 @@ fn build_specta() -> Builder<tauri::Wry> {
             commands::delete_proxy_route,
             commands::send_http_request,
             commands::run_config_doctor,
+            commands::export_profile,
+            commands::import_profile,
+            commands::clone_site_repo,
         ])
         .events(collect_events![
             ServiceStatusChangedEvent,

@@ -92,7 +92,15 @@ export function useSiteActions() {
     },
   });
 
-  return { createSite, deleteSite };
+  const cloneRepo = useMutation({
+    mutationFn: ({ url, name }: { url: string; name: string }) =>
+      ipc.cloneSiteRepo(url, name),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["sites"] });
+    },
+  });
+
+  return { createSite, deleteSite, cloneRepo };
 }
 
 export function useRecentLogs(serviceId: string | null) {
@@ -214,6 +222,25 @@ export function useConfigDoctor() {
   return useMutation({
     mutationFn: () => ipc.runConfigDoctor(),
   });
+}
+
+export function useProfileActions() {
+  const queryClient = useQueryClient();
+
+  const exportProfile = useMutation({
+    mutationFn: (directory: string) => ipc.exportProfile(directory),
+  });
+
+  const importProfile = useMutation({
+    mutationFn: (path: string) => ipc.importProfile(path),
+    onSuccess: () => {
+      for (const key of ["sites", "proxyRoutes", "runtimes", "settings"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
+
+  return { exportProfile, importProfile };
 }
 
 export function useSettings() {

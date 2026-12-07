@@ -302,6 +302,39 @@ async runConfigDoctor() : Promise<Result<Diagnostic[], IpcError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Write the current environment to `<directory>/devpanel.json` and return the file path.
+ */
+async exportProfile(directory: string) : Promise<Result<string, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_profile", { directory }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Import an environment profile from a `devpanel.json` file.
+ */
+async importProfile(path: string) : Promise<Result<ProfileImportSummary, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("import_profile", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Clone a Git repository into OpenDEV's projects folder and register it as a site.
+ */
+async cloneSiteRepo(url: string, name: string) : Promise<Result<SiteRecord, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clone_site_repo", { url, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -714,6 +747,34 @@ export type ProcessLogEvent = {
  * Structured log entry.
  */
 entry: LogEntry }
+/**
+ * Result of importing a profile, so the UI can report what was skipped.
+ */
+export type ProfileImportSummary = { 
+/**
+ * Sites added to the database.
+ */
+sites_created: number; 
+/**
+ * Sites skipped because the domain already exists.
+ */
+sites_skipped: number; 
+/**
+ * Proxy routes created or updated.
+ */
+routes_applied: number; 
+/**
+ * Proxy routes skipped because the domain belongs to a site.
+ */
+routes_skipped: number; 
+/**
+ * Runtime defaults activated.
+ */
+defaults_applied: number; 
+/**
+ * Runtime pins whose version is not installed on this machine.
+ */
+runtimes_missing: string[] }
 /**
  * Local domain routed to an arbitrary HTTP upstream through Caddy.
  */

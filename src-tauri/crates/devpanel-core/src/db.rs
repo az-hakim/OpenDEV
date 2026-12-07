@@ -9,6 +9,7 @@ use crate::models::{
     AppSettings, CreateSiteInput, InstalledRuntime, ProxyRoute, RestartPolicy, RollbackEntry,
     RuntimeKind, ServiceKind, ServiceRecord, ServiceStatus, SiteRecord, ThemePreference,
 };
+use crate::profile::{EnvironmentProfile, ProfileImportSummary};
 
 /// Thread-safe SQLite store for OpenDEV state, services, sites, settings, and rollbacks.
 #[derive(Clone)]
@@ -473,6 +474,77 @@ impl AppDatabase {
         })
     }
 
+    /// Apply a portable environment profile without deleting anything already present.
+    ///
+    /// Existing site domains are skipped, routes are upserted, and runtime pins only become
+    /// defaults when that version is installed locally. The local theme preference is kept.
+    pub fn apply_profile(
+        &self,
+        profile: &EnvironmentProfile,
+    ) -> Result<ProfileImportSummary, CoreError> {
+        let mut summary = ProfileImportSummary::default();
+
+        let mut settings = profile.settings.clone();
+        settings.theme = self.get_settings()?.theme;
+        self.save_settings(&settings)?;
+
+        for site in &profile.sites {
+            let exists: bool = self.with_conn(|conn| {
+                Ok(conn
+                    .query_row("SELECT 1 FROM sites WHERE domain = ?1", [&site.domain], |_| {
+                        Ok(true)
+                    })
+                    .optional()?
+                    .unwrap_or(false))
+            })?;
+            if exists {
+                summary.sites_skipped += 1;
+                continue;
+            }
+            let input = CreateSiteInput {
+                name: site.name.clone(),
+                domain: site.domain.clone(),
+                path: site.path.clone(),
+                document_root: site.document_root.clone(),
+                php_version: site.php_version.clone(),
+                node_version: site.node_version.clone(),
+                https_enabled: site.https_enabled,
+            };
+            match self.create_site(input) {
+                Ok(_) => summary.sites_created += 1,
+                // The domain is already claimed by a proxy route.
+                Err(CoreError::Validation(_)) => summary.sites_skipped += 1,
+                Err(error) => return Err(error),
+            }
+        }
+
+        for route in &profile.proxy_routes {
+            match self.save_proxy_route(&route.domain, &route.upstream) {
+                Ok(_) => summary.routes_applied += 1,
+                Err(CoreError::Validation(_)) => summary.routes_skipped += 1,
+                Err(error) => return Err(error),
+            }
+        }
+
+        let installed = self.list_runtimes()?;
+        for pin in &profile.runtimes {
+            match installed
+                .iter()
+                .find(|runtime| runtime.kind == pin.kind && runtime.version == pin.version)
+            {
+                Some(runtime) => {
+                    self.set_default_runtime(&runtime.id)?;
+                    summary.defaults_applied += 1;
+                }
+                None => summary
+                    .runtimes_missing
+                    .push(format!("{} {}", pin.kind.as_str(), pin.version)),
+            }
+        }
+
+        Ok(summary)
+    }
+
     /// Look up a single installed runtime by id.
     pub fn find_runtime(&self, id: &str) -> Result<InstalledRuntime, CoreError> {
         let row: Option<(String, String, String, String, String, bool, String)> =
@@ -824,5 +896,58 @@ mod tests {
             db.delete_proxy_route(&route.id),
             Err(CoreError::NotFound { .. })
         ));
+    }
+
+    #[test]
+    fn profile_import_recreates_environment_without_duplicates() {
+        let source = AppDatabase::open_in_memory().expect("source db");
+        source
+            .create_site(CreateSiteInput {
+                name: "Shop".to_string(),
+                domain: "shop.test".to_string(),
+                path: "/srv/shop".to_string(),
+                document_root: "public".to_string(),
+                php_version: Some("8.4.23".to_string()),
+                node_version: None,
+                https_enabled: true,
+            })
+            .expect("create site");
+        source
+            .save_proxy_route("api.test", "http://127.0.0.1:3000")
+            .expect("save route");
+        let php = InstalledRuntime {
+            id: "php-8.4.23-linux-x86_64".to_string(),
+            kind: RuntimeKind::Php,
+            version: "8.4.23".to_string(),
+            install_path: "/runtimes/php/8.4.23".to_string(),
+            sha256: "a".repeat(64),
+            is_default: false,
+            installed_at: "2026-12-07T00:00:00Z".to_string(),
+        };
+        source.upsert_runtime(&php).expect("upsert runtime");
+        source.set_default_runtime(&php.id).expect("set default");
+
+        let profile = EnvironmentProfile::from_state(
+            source.get_settings().expect("settings"),
+            &source.list_sites().expect("sites"),
+            &source.list_proxy_routes().expect("routes"),
+            &source.list_runtimes().expect("runtimes"),
+        );
+
+        let target = AppDatabase::open_in_memory().expect("target db");
+        let first = target.apply_profile(&profile).expect("import profile");
+        assert_eq!(first.sites_created, 1);
+        assert_eq!(first.routes_applied, 1);
+        assert_eq!(first.defaults_applied, 0);
+        assert_eq!(first.runtimes_missing, vec!["php 8.4.23".to_string()]);
+
+        target.upsert_runtime(&php).expect("upsert runtime");
+        let second = target.apply_profile(&profile).expect("re-import profile");
+        assert_eq!(second.sites_created, 0);
+        assert_eq!(second.sites_skipped, 1);
+        assert_eq!(second.routes_applied, 1);
+        assert_eq!(second.defaults_applied, 1);
+        assert!(target.find_runtime(&php.id).expect("runtime").is_default);
+        assert_eq!(target.list_sites().expect("sites").len(), 1);
     }
 }

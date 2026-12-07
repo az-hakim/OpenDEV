@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Globe, Lock, Plus, Trash2 } from "lucide-react";
+import { GitBranch, Globe, Lock, Plus, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,12 +9,14 @@ import { useUiStore } from "@/store/uiStore";
 export function SitesPage() {
   const { searchQuery } = useUiStore();
   const { data: sites, isLoading, isError, error } = useSites();
-  const { createSite, deleteSite } = useSiteActions();
+  const { createSite, deleteSite, cloneRepo } = useSiteActions();
 
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
   const [documentRoot, setDocumentRoot] = useState("public");
   const [httpsEnabled, setHttpsEnabled] = useState(true);
+  const [repoUrl, setRepoUrl] = useState("");
+  const [repoName, setRepoName] = useState("");
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -33,6 +35,20 @@ export function SitesPage() {
         onSuccess: () => {
           setName("");
           setPath("");
+        },
+      }
+    );
+  };
+
+  const handleClone = (e: FormEvent) => {
+    e.preventDefault();
+    if (!repoUrl.trim() || !repoName.trim()) return;
+    cloneRepo.mutate(
+      { url: repoUrl.trim(), name: repoName.trim() },
+      {
+        onSuccess: () => {
+          setRepoUrl("");
+          setRepoName("");
         },
       }
     );
@@ -100,6 +116,50 @@ export function SitesPage() {
               </Button>
             </div>
           </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Clone Repository</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleClone} className="grid gap-3 md:grid-cols-3">
+            <input
+              type="text"
+              value={repoUrl}
+              onChange={(e) => setRepoUrl(e.target.value)}
+              placeholder="https://github.com/acme/store.git"
+              aria-label="Repository URL"
+              className="h-9 rounded-md border border-input bg-background px-3 text-sm md:col-span-2"
+              required
+            />
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={repoName}
+                onChange={(e) => setRepoName(e.target.value)}
+                placeholder="Project name"
+                aria-label="Project name"
+                className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-sm"
+                required
+              />
+              <Button type="submit" size="sm" disabled={cloneRepo.isPending}>
+                <GitBranch className="h-4 w-4" />
+                Clone
+              </Button>
+            </div>
+          </form>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Clones into OpenDEV&apos;s projects folder, detects{" "}
+            <span className="font-mono">public/</span>, and registers a{" "}
+            <span className="font-mono">.test</span> site.
+          </p>
+          {cloneRepo.error ? (
+            <p className="mt-2 text-sm text-destructive">
+              {cloneRepo.error instanceof Error ? cloneRepo.error.message : "Clone failed"}
+            </p>
+          ) : null}
         </CardContent>
       </Card>
 

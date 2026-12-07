@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+/// Current schema version of the portable `devpanel.json` environment profile.
+pub const DEFAULT_PROFILE_SCHEMA: u32 = 1;
+
 /// Supported operating systems.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]

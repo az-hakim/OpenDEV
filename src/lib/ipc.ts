@@ -13,6 +13,7 @@ import {
   type ListeningPort,
   type LogEntry,
   type ManifestArtifact,
+  type ProfileImportSummary,
   type ProxyRoute,
   type Result,
   type RuntimeKind,
@@ -140,6 +141,18 @@ export const ipc = {
 
   async runConfigDoctor(): Promise<Diagnostic[]> {
     return unwrap(await commands.runConfigDoctor());
+  },
+
+  async exportProfile(directory: string): Promise<string> {
+    return unwrap(await commands.exportProfile(directory));
+  },
+
+  async importProfile(path: string): Promise<ProfileImportSummary> {
+    return unwrap(await commands.importProfile(path));
+  },
+
+  async cloneSiteRepo(url: string, name: string): Promise<SiteRecord> {
+    return unwrap(await commands.cloneSiteRepo(url, name));
   },
 
   async getSettings(): Promise<AppSettings> {

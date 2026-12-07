@@ -15,6 +15,8 @@ waits for the allow-listed helper in REQUIREMENTS.md §6.
 | Port monitor | Live TCP listener table with process name and a kill button. |
 | HTTP request client | Method, URL, headers, body; status, headers, timing, 1 MB body cap. |
 | Config doctor (read-only) | Checks site document roots, `.test` DNS resolution, proxy upstreams, and installed runtime directories. |
+| `devpanel.json` profiles | Export sites, proxy routes, default runtimes, and settings; import recreates them, skips duplicates, and reports runtime pins that are not installed. |
+| One-click Git clone | Clone a repo into OpenDEV's projects folder, detect `public/`, and register the `.test` site. |
 
 Earlier milestones also shipped: SHA-256 verified PHP/Node installs (App Store), the
 process supervisor, and Caddyfile generation for sites.
@@ -25,10 +27,8 @@ process supervisor, and Caddyfile generation for sites.
 |---|---|
 | Hosts file editor | The marked-block helper exists; needs the elevated writer plus backup/restore UI. |
 | LAN sharing (QR) | Reverse proxy already binds 127.0.0.1; needs a bind-mode switch and QR rendering. |
-| `devpanel.json` profiles | Serialize settings, sites, proxy routes, and runtime pins; import re-creates them. |
 | Package manager versions (Composer, npm, pnpm, yarn) | Same verified-download pipeline as PHP/Node. |
 | Site scaffolding (Laravel, WordPress, Next.js) | Needs the package manager versions above. |
-| One-click Git clone | Clone into a folder, then create the site; no new dependencies. |
 | Embedded terminal | Needs a PTY crate and an explicit scope decision (it is arbitrary command execution). |
 | Env var manager | `.env` parser exists in `devpanel-core`; needs a global scope and per-site merge. |
 | DB GUI | Read-only table browser + query runner over the existing SQLite/MySQL/Postgres connections. |

@@ -1,8 +1,9 @@
 use devpanel_core::{
-    AppInfo, AppSettings, CoreError, CreateSiteInput, Diagnostic, DiagnosticSeverity, HttpHeader,
+    detect_document_root, slugify, validate_git_url, AppInfo, AppSettings, CoreError,
+    CreateSiteInput, Diagnostic, DiagnosticSeverity, EnvironmentProfile, HttpHeader,
     HttpRequestInput, HttpResponseOutput, InstalledRuntime, IpcError, ListeningPort, LogEntry,
-    OsKind, ProxyRoute, RestartPolicy, ServiceRecord, ServiceStatus, SiteRecord, SystemHealth,
-    ThemePreference,
+    OsKind, ProfileImportSummary, ProxyRoute, RestartPolicy, ServiceRecord, ServiceStatus,
+    SiteRecord, SystemHealth, ThemePreference, PROFILE_FILE_NAME,
 };
 use devpanel_db::{default_connection_info, DbConnectionInfo, DbEngine};
 use devpanel_net::{generate_caddyfile, validate_proxy_route};
@@ -726,4 +727,153 @@ mod tests {
         .expect_err("non-http URL must be rejected");
         assert_eq!(error.code, "INVALID_URL");
     }
+}
+
+/// Write the current environment to `<directory>/devpanel.json` and return the file path.
+#[tauri::command]
+#[specta::specta]
+pub async fn export_profile(
+    state: State<'_, AppState>,
+    directory: String,
+) -> Result<String, IpcError> {
+    let dir = std::path::PathBuf::from(directory);
+    if !dir.is_dir() {
+        return Err(IpcError::new(
+            "INVALID_DIRECTORY",
+            format!("{} is not a directory", dir.display()),
+        ));
+    }
+
+    let db = state.db.clone();
+    let profile = tokio::task::spawn_blocking(move || -> Result<EnvironmentProfile, CoreError> {
+        Ok(EnvironmentProfile::from_state(
+            db.get_settings()?,
+            &db.list_sites()?,
+            &db.list_proxy_routes()?,
+            &db.list_runtimes()?,
+        ))
+    })
+    .await
+    .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+    .map_err(IpcError::from)?;
+
+    let path = dir.join(PROFILE_FILE_NAME);
+    tokio::fs::write(&path, profile.to_json().map_err(IpcError::from)?)
+        .await
+        .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// Import an environment profile from a `devpanel.json` file.
+#[tauri::command]
+#[specta::specta]
+pub async fn import_profile(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<ProfileImportSummary, IpcError> {
+    let path = std::path::PathBuf::from(path);
+    let metadata = tokio::fs::metadata(&path)
+        .await
+        .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
+    if metadata.len() > 1_048_576 {
+        return Err(IpcError::new(
+            "PROFILE_TOO_LARGE",
+            "profile files are limited to 1 MB".to_string(),
+        ));
+    }
+
+    let raw = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
+    let profile = EnvironmentProfile::from_json(&raw).map_err(IpcError::from)?;
+
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.apply_profile(&profile))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)
+}
+
+/// Clone a Git repository into OpenDEV's projects folder and register it as a site.
+#[tauri::command]
+#[specta::specta]
+pub async fn clone_site_repo(
+    state: State<'_, AppState>,
+    url: String,
+    name: String,
+) -> Result<SiteRecord, IpcError> {
+    let url = validate_git_url(&url).map_err(IpcError::from)?;
+    let slug = slugify(&name);
+    if slug.is_empty() {
+        return Err(IpcError::new(
+            "INVALID_NAME",
+            "use a project name with letters or digits".to_string(),
+        ));
+    }
+
+    let projects_dir = state.paths.projects_dir();
+    let target = projects_dir.join(&slug);
+    if target.exists() {
+        return Err(IpcError::new(
+            "TARGET_EXISTS",
+            format!("{} already exists", target.display()),
+        ));
+    }
+    tokio::fs::create_dir_all(&projects_dir)
+        .await
+        .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
+
+    let mut command = tokio::process::Command::new("git");
+    command
+        .args(["clone", "--depth", "1", "--", &url])
+        .arg(&target)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .kill_on_drop(true);
+
+    let output =
+        match tokio::time::timeout(std::time::Duration::from_secs(120), command.output()).await {
+            Ok(Ok(output)) => output,
+            Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(IpcError::new(
+                    "GIT_MISSING",
+                    "git is not installed or not on PATH".to_string(),
+                ))
+            }
+            Ok(Err(error)) => return Err(IpcError::new("GIT_FAILED", error.to_string())),
+            Err(_) => {
+                let _ = tokio::fs::remove_dir_all(&target).await;
+                return Err(IpcError::new(
+                    "GIT_TIMEOUT",
+                    "git clone timed out after 120 seconds".to_string(),
+                ));
+            }
+        };
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let _ = tokio::fs::remove_dir_all(&target).await;
+        return Err(IpcError::new(
+            "GIT_CLONE_FAILED",
+            if stderr.is_empty() {
+                "git clone failed".to_string()
+            } else {
+                stderr
+            },
+        ));
+    }
+
+    let input = CreateSiteInput {
+        name: name.trim().to_string(),
+        domain: format!("{slug}.test"),
+        path: target.to_string_lossy().to_string(),
+        document_root: detect_document_root(&target),
+        php_version: None,
+        node_version: None,
+        https_enabled: true,
+    };
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.create_site(input))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)
 }
