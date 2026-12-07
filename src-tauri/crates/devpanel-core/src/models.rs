@@ -449,3 +449,33 @@ pub struct SiteEnvFile {
     /// Variables in file order.
     pub variables: Vec<EnvVariable>,
 }
+
+/// One captured webhook request.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct WebhookRequest {
+    /// Unique capture id.
+    pub id: String,
+    /// HTTP method.
+    pub method: String,
+    /// Request path including query string.
+    pub path: String,
+    /// Request headers in arrival order.
+    pub headers: Vec<HttpHeader>,
+    /// Body decoded as UTF-8 with invalid bytes replaced.
+    pub body: String,
+    /// Body size in bytes as received.
+    pub size: u64,
+    /// ISO-8601 receive timestamp.
+    pub received_at: String,
+}
+
+/// State of the local webhook listener.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct WebhookStatus {
+    /// Whether the socket is bound.
+    pub listening: bool,
+    /// Bound port (`0` when stopped).
+    pub port: u16,
+    /// Full capture URL shown in the UI.
+    pub url: String,
+}

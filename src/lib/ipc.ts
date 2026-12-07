@@ -23,6 +23,8 @@ import {
   type SiteRecord,
   type SystemHealth,
   type ThemePreference,
+  type WebhookRequest,
+  type WebhookStatus,
 } from "@/bindings";
 
 export class IpcClientError extends Error {
@@ -143,6 +145,30 @@ export const ipc = {
 
   async runConfigDoctor(): Promise<Diagnostic[]> {
     return unwrap(await commands.runConfigDoctor());
+  },
+
+  async startWebhookListener(port: number): Promise<WebhookStatus> {
+    return unwrap(await commands.startWebhookListener(port));
+  },
+
+  async stopWebhookListener(): Promise<WebhookStatus> {
+    return unwrap(await commands.stopWebhookListener());
+  },
+
+  async getWebhookStatus(): Promise<WebhookStatus> {
+    return unwrap(await commands.getWebhookStatus());
+  },
+
+  async listWebhookRequests(limit: number): Promise<WebhookRequest[]> {
+    return unwrap(await commands.listWebhookRequests(limit));
+  },
+
+  async deleteWebhookRequest(id: string): Promise<void> {
+    unwrap(await commands.deleteWebhookRequest(id));
+  },
+
+  async clearWebhookRequests(): Promise<void> {
+    unwrap(await commands.clearWebhookRequests());
   },
 
   async readSiteEnv(siteId: string): Promise<SiteEnvFile> {

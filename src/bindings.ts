@@ -357,6 +357,72 @@ async saveSiteEnv(siteId: string, variables: EnvVariable[]) : Promise<Result<Sit
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Start the local webhook capture listener on `127.0.0.1:<port>`.
+ */
+async startWebhookListener(port: number) : Promise<Result<WebhookStatus, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_webhook_listener", { port }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stop the webhook capture listener.
+ */
+async stopWebhookListener() : Promise<Result<WebhookStatus, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_webhook_listener") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Report whether the webhook listener is running.
+ */
+async getWebhookStatus() : Promise<Result<WebhookStatus, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_webhook_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * List captured webhook requests, newest first (maximum 200 stored).
+ */
+async listWebhookRequests(limit: number) : Promise<Result<WebhookRequest[], IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_webhook_requests", { limit }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Delete one captured request.
+ */
+async deleteWebhookRequest(id: string) : Promise<Result<null, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_webhook_request", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Delete every captured request.
+ */
+async clearWebhookRequests() : Promise<Result<null, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_webhook_requests") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -1153,6 +1219,54 @@ export type ThemePreference =
  * Follow OS appearance.
  */
 "system"
+/**
+ * One captured webhook request.
+ */
+export type WebhookRequest = { 
+/**
+ * Unique capture id.
+ */
+id: string; 
+/**
+ * HTTP method.
+ */
+method: string; 
+/**
+ * Request path including query string.
+ */
+path: string; 
+/**
+ * Request headers in arrival order.
+ */
+headers: HttpHeader[]; 
+/**
+ * Body decoded as UTF-8 with invalid bytes replaced.
+ */
+body: string; 
+/**
+ * Body size in bytes as received.
+ */
+size: number; 
+/**
+ * ISO-8601 receive timestamp.
+ */
+received_at: string }
+/**
+ * State of the local webhook listener.
+ */
+export type WebhookStatus = { 
+/**
+ * Whether the socket is bound.
+ */
+listening: boolean; 
+/**
+ * Bound port (`0` when stopped).
+ */
+port: number; 
+/**
+ * Full capture URL shown in the UI.
+ */
+url: string }
 
 /** tauri-specta globals **/
 

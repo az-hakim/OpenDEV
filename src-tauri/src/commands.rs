@@ -4,7 +4,7 @@ use devpanel_core::{
     DiagnosticSeverity, EnvFile, EnvVariable, EnvironmentProfile, HttpHeader, HttpRequestInput,
     HttpResponseOutput, InstalledRuntime, IpcError, ListeningPort, LogEntry, OsKind,
     ProfileImportSummary, ProxyRoute, RestartPolicy, ServiceRecord, ServiceStatus, SiteEnvFile,
-    SiteRecord, SystemHealth, ThemePreference, PROFILE_FILE_NAME,
+    SiteRecord, SystemHealth, ThemePreference, WebhookRequest, WebhookStatus, PROFILE_FILE_NAME,
 };
 use devpanel_db::{default_connection_info, DbConnectionInfo, DbEngine};
 use devpanel_net::{generate_caddyfile, validate_proxy_route};
@@ -1011,4 +1011,71 @@ pub async fn save_site_env(
             .map(|(key, value)| EnvVariable { key, value })
             .collect(),
     })
+}
+
+/// Start the local webhook capture listener on `127.0.0.1:<port>`.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_webhook_listener(
+    state: State<'_, AppState>,
+    port: u16,
+) -> Result<WebhookStatus, IpcError> {
+    state
+        .webhook
+        .start(state.db.clone(), port)
+        .await
+        .map_err(|message| IpcError::new("WEBHOOK_BIND_FAILED", message))
+}
+
+/// Stop the webhook capture listener.
+#[tauri::command]
+#[specta::specta]
+pub async fn stop_webhook_listener(state: State<'_, AppState>) -> Result<WebhookStatus, IpcError> {
+    Ok(state.webhook.stop().await)
+}
+
+/// Report whether the webhook listener is running.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_webhook_status(state: State<'_, AppState>) -> Result<WebhookStatus, IpcError> {
+    Ok(state.webhook.status().await)
+}
+
+/// List captured webhook requests, newest first (maximum 200 stored).
+#[tauri::command]
+#[specta::specta]
+pub async fn list_webhook_requests(
+    state: State<'_, AppState>,
+    limit: u32,
+) -> Result<Vec<WebhookRequest>, IpcError> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.list_webhook_requests(limit))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)
+}
+
+/// Delete one captured request.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_webhook_request(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), IpcError> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.delete_webhook_request(&id))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)
+}
+
+/// Delete every captured request.
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_webhook_requests(state: State<'_, AppState>) -> Result<(), IpcError> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.clear_webhook_requests())
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)
 }

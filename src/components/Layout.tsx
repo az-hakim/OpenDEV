@@ -18,6 +18,7 @@ import {
   Settings,
   Sun,
   Waypoints,
+  Webhook,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,7 @@ const NAV_ITEMS = [
   { to: "/mail", label: "Mail", icon: Mail },
   { to: "/logs", label: "Logs", icon: ScrollText },
   { to: "/http", label: "HTTP", icon: Send },
+  { to: "/webhooks", label: "Webhooks", icon: Webhook },
   { to: "/app-store", label: "App Store", icon: Package },
   { to: "/system", label: "System", icon: Settings },
 ];

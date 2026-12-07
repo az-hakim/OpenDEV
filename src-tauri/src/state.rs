@@ -4,6 +4,8 @@ use devpanel_core::{AppDatabase, AppPaths, OsKind, SystemHealth};
 use devpanel_services::Supervisor;
 use sysinfo::{Disks, System};
 
+use crate::webhook::WebhookReceiver;
+
 /// Shared application state managed by Tauri.
 pub struct AppState {
     /// Resolved OS-native paths.
@@ -16,6 +18,8 @@ pub struct AppState {
     pub os: OsKind,
     /// Cached `sysinfo::System` for fast CPU/memory polling.
     pub sys: Arc<Mutex<System>>,
+    /// Local webhook capture listener.
+    pub webhook: WebhookReceiver,
 }
 
 impl AppState {
@@ -36,6 +40,7 @@ impl AppState {
             supervisor,
             os: platform.os,
             sys: Arc::new(Mutex::new(sys)),
+            webhook: WebhookReceiver::new(),
         })
     }
 }

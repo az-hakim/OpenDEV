@@ -104,6 +104,49 @@ export function useSiteActions() {
   return { createSite, deleteSite, cloneRepo };
 }
 
+export function useWebhookStatus() {
+  return useQuery({
+    queryKey: ["webhookStatus"],
+    queryFn: () => ipc.getWebhookStatus(),
+    refetchInterval: 3_000,
+  });
+}
+
+export function useWebhookRequests() {
+  return useQuery({
+    queryKey: ["webhookRequests"],
+    queryFn: () => ipc.listWebhookRequests(50),
+    refetchInterval: 2_000,
+  });
+}
+
+export function useWebhookActions() {
+  const queryClient = useQueryClient();
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["webhookStatus"] });
+    void queryClient.invalidateQueries({ queryKey: ["webhookRequests"] });
+  };
+
+  const start = useMutation({
+    mutationFn: (port: number) => ipc.startWebhookListener(port),
+    onSuccess: refresh,
+  });
+  const stop = useMutation({
+    mutationFn: () => ipc.stopWebhookListener(),
+    onSuccess: refresh,
+  });
+  const clear = useMutation({
+    mutationFn: () => ipc.clearWebhookRequests(),
+    onSuccess: refresh,
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => ipc.deleteWebhookRequest(id),
+    onSuccess: refresh,
+  });
+
+  return { start, stop, clear, remove };
+}
+
 export function useSiteEnv(siteId: string | null) {
   return useQuery({
     queryKey: ["siteEnv", siteId],

@@ -6,8 +6,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::CoreError;
 use crate::models::{
-    AppSettings, CreateSiteInput, InstalledRuntime, ProxyRoute, RestartPolicy, RollbackEntry,
-    RuntimeKind, ServiceKind, ServiceRecord, ServiceStatus, SiteRecord, ThemePreference,
+    AppSettings, CreateSiteInput, HttpHeader, InstalledRuntime, ProxyRoute, RestartPolicy,
+    RollbackEntry, RuntimeKind, ServiceKind, ServiceRecord, ServiceStatus, SiteRecord,
+    ThemePreference, WebhookRequest,
 };
 use crate::profile::{EnvironmentProfile, ProfileImportSummary};
 
@@ -120,6 +121,16 @@ impl AppDatabase {
                 CREATE TABLE IF NOT EXISTS settings (
                     key TEXT PRIMARY KEY,
                     value_json TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS webhook_requests (
+                    id TEXT PRIMARY KEY,
+                    method TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    headers_json TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    size INTEGER NOT NULL,
+                    received_at TEXT NOT NULL
                 );
                 "#,
             )?;
@@ -578,6 +589,104 @@ impl AppDatabase {
         Ok(summary)
     }
 
+    /// Store a captured webhook request, keeping only the newest 200.
+    pub fn insert_webhook_request(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[HttpHeader],
+        body: &[u8],
+    ) -> Result<WebhookRequest, CoreError> {
+        let record = WebhookRequest {
+            id: uuid::Uuid::new_v4().to_string(),
+            method: method.to_string(),
+            path: path.to_string(),
+            headers: headers.to_vec(),
+            body: String::from_utf8_lossy(body).to_string(),
+            size: body.len() as u64,
+            received_at: Utc::now().to_rfc3339(),
+        };
+        let headers_json = serde_json::to_string(&record.headers)?;
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO webhook_requests (id, method, path, headers_json, body, size, received_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    record.id,
+                    record.method,
+                    record.path,
+                    headers_json,
+                    record.body,
+                    record.size,
+                    record.received_at
+                ],
+            )?;
+            conn.execute(
+                "DELETE FROM webhook_requests WHERE id NOT IN (SELECT id FROM webhook_requests ORDER BY received_at DESC LIMIT 200)",
+                [],
+            )?;
+            Ok(())
+        })?;
+        Ok(record)
+    }
+
+    /// List captured requests newest first.
+    pub fn list_webhook_requests(&self, limit: u32) -> Result<Vec<WebhookRequest>, CoreError> {
+        let limit = limit.clamp(1, 200);
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, method, path, headers_json, body, size, received_at FROM webhook_requests ORDER BY received_at DESC LIMIT ?1",
+            )?;
+            let rows = stmt.query_map([limit], |row| {
+                let headers_json: String = row.get(3)?;
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    headers_json,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, String>(6)?,
+                ))
+            })?;
+            let mut requests = Vec::new();
+            for row in rows {
+                let (id, method, path, headers_json, body, size, received_at) = row?;
+                requests.push(WebhookRequest {
+                    id,
+                    method,
+                    path,
+                    headers: serde_json::from_str(&headers_json)?,
+                    body,
+                    size: size.max(0) as u64,
+                    received_at,
+                });
+            }
+            Ok(requests)
+        })
+    }
+
+    /// Delete one captured request.
+    pub fn delete_webhook_request(&self, id: &str) -> Result<(), CoreError> {
+        let removed = self.with_conn(|conn| {
+            Ok(conn.execute("DELETE FROM webhook_requests WHERE id = ?1", [id])?)
+        })?;
+        if removed == 0 {
+            return Err(CoreError::NotFound {
+                entity: "webhook request",
+                id: id.to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Delete every captured request.
+    pub fn clear_webhook_requests(&self) -> Result<(), CoreError> {
+        self.with_conn(|conn| {
+            conn.execute("DELETE FROM webhook_requests", [])?;
+            Ok(())
+        })
+    }
+
     /// Look up a single installed runtime by id.
     pub fn find_runtime(&self, id: &str) -> Result<InstalledRuntime, CoreError> {
         let row: Option<(String, String, String, String, String, bool, String)> =
@@ -987,5 +1096,37 @@ mod tests {
         assert_eq!(second.defaults_applied, 1);
         assert!(target.find_runtime(&php.id).expect("runtime").is_default);
         assert_eq!(target.list_sites().expect("sites").len(), 1);
+    }
+
+    #[test]
+    fn stores_and_trims_webhook_requests() {
+        let db = AppDatabase::open_in_memory().expect("db");
+        let headers = vec![HttpHeader {
+            name: "Content-Type".to_string(),
+            value: "application/json".to_string(),
+        }];
+        db.insert_webhook_request("POST", "/hook", &headers, b"{}")
+            .expect("insert");
+        let stored = db.list_webhook_requests(10).expect("list");
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].method, "POST");
+        assert_eq!(stored[0].size, 2);
+        assert_eq!(stored[0].headers[0].name, "Content-Type");
+
+        db.delete_webhook_request(&stored[0].id).expect("delete");
+        assert!(db.list_webhook_requests(10).expect("list").is_empty());
+        assert!(matches!(
+            db.delete_webhook_request("missing"),
+            Err(CoreError::NotFound { .. })
+        ));
+
+        for index in 0..205 {
+            db.insert_webhook_request("GET", &format!("/{index}"), &[], b"")
+                .expect("insert");
+        }
+        let trimmed = db.list_webhook_requests(200).expect("list");
+        assert_eq!(trimmed.len(), 200, "retention keeps the newest 200");
+        db.clear_webhook_requests().expect("clear");
+        assert!(db.list_webhook_requests(10).expect("list").is_empty());
     }
 }

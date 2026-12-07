@@ -13,6 +13,7 @@ import { ProxyPage } from "@/pages/ProxyPage";
 import { ServicesPage } from "@/pages/ServicesPage";
 import { SitesPage } from "@/pages/SitesPage";
 import { SystemPage } from "@/pages/SystemPage";
+import { WebhooksPage } from "@/pages/WebhooksPage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -40,6 +41,7 @@ export function App() {
             <Route path="logs" element={<LogsPage />} />
             <Route path="http" element={<HttpClientPage />} />
             <Route path="app-store" element={<AppStorePage />} />
+            <Route path="webhooks" element={<WebhooksPage />} />
             <Route path="system" element={<SystemPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

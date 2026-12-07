@@ -4,6 +4,7 @@ mod commands;
 mod events;
 mod state;
 mod tray;
+mod webhook;
 
 use std::sync::Arc;
 
@@ -51,6 +52,12 @@ fn build_specta() -> Builder<tauri::Wry> {
             commands::clone_site_repo,
             commands::read_site_env,
             commands::save_site_env,
+            commands::start_webhook_listener,
+            commands::stop_webhook_listener,
+            commands::get_webhook_status,
+            commands::list_webhook_requests,
+            commands::delete_webhook_request,
+            commands::clear_webhook_requests,
         ])
         .events(collect_events![
             ServiceStatusChangedEvent,
