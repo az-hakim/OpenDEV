@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Network, RefreshCw, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,16 @@ export function PortsPage() {
   const { searchQuery } = useUiStore();
   const { data: ports, isLoading, isError, error, isFetching, refetch } = useListeningPorts();
   const { killProcess } = usePortActions();
+  const [confirmPid, setConfirmPid] = useState<number | null>(null);
+
+  const handleKill = (pid: number) => {
+    if (confirmPid !== pid) {
+      setConfirmPid(pid);
+      return;
+    }
+    setConfirmPid(null);
+    killProcess.mutate(pid);
+  };
 
   const filtered = (ports ?? []).filter((entry) => {
     const query = searchQuery.toLowerCase();
@@ -78,14 +89,14 @@ export function PortsPage() {
                     <td className="px-4 py-2 text-right">
                       {entry.pid === null ? null : (
                         <Button
-                          variant="ghost"
+                          variant={confirmPid === entry.pid ? "destructive" : "ghost"}
                           size="sm"
                           disabled={killProcess.isPending}
-                          onClick={() => killProcess.mutate(entry.pid as number)}
+                          onClick={() => handleKill(entry.pid as number)}
                           aria-label={`Kill process on port ${entry.port}`}
                         >
-                          <XCircle className="h-3.5 w-3.5 text-destructive" />
-                          Kill
+                          <XCircle className="h-3.5 w-3.5" />
+                          {confirmPid === entry.pid ? "Confirm kill" : "Kill"}
                         </Button>
                       )}
                     </td>
