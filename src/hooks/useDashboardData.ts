@@ -1,5 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import type { CreateSiteInput, RuntimeKind, ThemePreference, AppSettings } from "@/bindings";
+import type {
+  AppSettings,
+  CreateSiteInput,
+  HttpRequestInput,
+  RuntimeKind,
+  ThemePreference,
+} from "@/bindings";
 import { ipc } from "@/lib/ipc";
 
 export function useAppInfo() {
@@ -148,6 +154,66 @@ export function useRuntimeActions() {
   });
 
   return { installRuntime, uninstallRuntime, setDefaultRuntime };
+}
+
+export function useListeningPorts() {
+  return useQuery({
+    queryKey: ["ports"],
+    queryFn: () => ipc.listListeningPorts(),
+    refetchInterval: 3_000,
+  });
+}
+
+export function usePortActions() {
+  const queryClient = useQueryClient();
+
+  const killProcess = useMutation({
+    mutationFn: (pid: number) => ipc.killPortProcess(pid),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["ports"] });
+    },
+  });
+
+  return { killProcess };
+}
+
+export function useProxyRoutes() {
+  return useQuery({
+    queryKey: ["proxyRoutes"],
+    queryFn: () => ipc.listProxyRoutes(),
+  });
+}
+
+export function useProxyActions() {
+  const queryClient = useQueryClient();
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ["proxyRoutes"] });
+  };
+
+  const saveRoute = useMutation({
+    mutationFn: ({ domain, upstream }: { domain: string; upstream: string }) =>
+      ipc.saveProxyRoute(domain, upstream),
+    onSuccess: invalidate,
+  });
+
+  const deleteRoute = useMutation({
+    mutationFn: (routeId: string) => ipc.deleteProxyRoute(routeId),
+    onSuccess: invalidate,
+  });
+
+  return { saveRoute, deleteRoute };
+}
+
+export function useHttpRequest() {
+  return useMutation({
+    mutationFn: (input: HttpRequestInput) => ipc.sendHttpRequest(input),
+  });
+}
+
+export function useConfigDoctor() {
+  return useMutation({
+    mutationFn: () => ipc.runConfigDoctor(),
+  });
 }
 
 export function useSettings() {

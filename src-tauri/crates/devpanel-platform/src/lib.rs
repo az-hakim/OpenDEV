@@ -4,6 +4,7 @@
 
 pub mod error;
 pub mod hosts;
+pub mod ports;
 pub mod traits;
 
 #[cfg(target_os = "linux")]

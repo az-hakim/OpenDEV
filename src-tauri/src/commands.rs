@@ -1,9 +1,14 @@
 use devpanel_core::{
-    AppInfo, AppSettings, CoreError, CreateSiteInput, InstalledRuntime, IpcError, LogEntry, OsKind,
-    RestartPolicy, ServiceRecord, ServiceStatus, SiteRecord, SystemHealth, ThemePreference,
+    AppInfo, AppSettings, CoreError, CreateSiteInput, Diagnostic, DiagnosticSeverity, HttpHeader,
+    HttpRequestInput, HttpResponseOutput, InstalledRuntime, IpcError, ListeningPort, LogEntry,
+    OsKind, ProxyRoute, RestartPolicy, ServiceRecord, ServiceStatus, SiteRecord, SystemHealth,
+    ThemePreference,
 };
 use devpanel_db::{default_connection_info, DbConnectionInfo, DbEngine};
-use devpanel_net::generate_caddyfile;
+use devpanel_net::{generate_caddyfile, validate_proxy_route};
+use devpanel_platform::ports::{
+    kill_process as terminate_process, list_listening_ports as scan_listening_ports,
+};
 use devpanel_runtimes::{install_artifact, ManifestArtifact, RuntimeManifest};
 use devpanel_services::ProcessSpec;
 use tauri::{AppHandle, State};
@@ -193,16 +198,18 @@ pub async fn delete_site(state: State<'_, AppState>, site_id: String) -> Result<
         .map_err(IpcError::from)
 }
 
-/// Preview the generated Caddyfile configuration for all registered sites.
+/// Preview the generated Caddyfile configuration for all registered sites and proxy routes.
 #[tauri::command]
 #[specta::specta]
 pub async fn preview_caddyfile(state: State<'_, AppState>) -> Result<String, IpcError> {
     let db = state.db.clone();
-    let sites = tokio::task::spawn_blocking(move || db.list_sites())
-        .await
-        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
-        .map_err(IpcError::from)?;
-    Ok(generate_caddyfile(&sites, 8080, 8443))
+    let (sites, routes) = tokio::task::spawn_blocking(move || {
+        Ok::<_, CoreError>((db.list_sites()?, db.list_proxy_routes()?))
+    })
+    .await
+    .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+    .map_err(IpcError::from)?;
+    Ok(generate_caddyfile(&sites, &routes, 8080, 8443))
 }
 
 /// List installed runtimes stored in SQLite.
@@ -388,4 +395,335 @@ pub async fn set_default_runtime(
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
         .map_err(IpcError::from)
+}
+
+/// List every TCP port currently listening on the host.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_listening_ports() -> Result<Vec<ListeningPort>, IpcError> {
+    tokio::task::spawn_blocking(scan_listening_ports)
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(|e| IpcError::new("PORT_SCAN_ERROR", e.to_string()))
+}
+
+/// Terminate the process holding a port.
+#[tauri::command]
+#[specta::specta]
+pub async fn kill_port_process(pid: u32) -> Result<(), IpcError> {
+    tokio::task::spawn_blocking(move || terminate_process(pid))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(|e| IpcError::new("KILL_ERROR", e.to_string()))
+}
+
+/// List reverse-proxy routes for non-PHP/Node upstreams.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_proxy_routes(state: State<'_, AppState>) -> Result<Vec<ProxyRoute>, IpcError> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.list_proxy_routes())
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)
+}
+
+/// Create or update a reverse-proxy route from a local domain to a localhost upstream.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_proxy_route(
+    state: State<'_, AppState>,
+    domain: String,
+    upstream: String,
+) -> Result<ProxyRoute, IpcError> {
+    validate_proxy_route(&domain, &upstream)
+        .map_err(|e| IpcError::new("VALIDATION_ERROR", e.to_string()))?;
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.save_proxy_route(&domain, &upstream))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)
+}
+
+/// Delete a reverse-proxy route.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_proxy_route(
+    state: State<'_, AppState>,
+    route_id: String,
+) -> Result<(), IpcError> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.delete_proxy_route(&route_id))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)
+}
+
+/// Largest response body the built-in HTTP client returns to the UI.
+const MAX_HTTP_BODY_BYTES: usize = 1_048_576;
+
+/// Send an HTTP request from the built-in client and return the response.
+#[tauri::command]
+#[specta::specta]
+pub async fn send_http_request(input: HttpRequestInput) -> Result<HttpResponseOutput, IpcError> {
+    let method = reqwest::Method::from_bytes(input.method.trim().to_uppercase().as_bytes())
+        .map_err(|_| {
+            IpcError::new(
+                "INVALID_METHOD",
+                format!("'{}' is not a valid HTTP method", input.method),
+            )
+        })?;
+    let url = reqwest::Url::parse(input.url.trim())
+        .map_err(|e| IpcError::new("INVALID_URL", e.to_string()))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(IpcError::new(
+            "INVALID_URL",
+            "only http:// and https:// URLs are supported".to_string(),
+        ));
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .user_agent(concat!("OpenDEV-HTTP-Client/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| IpcError::new("HTTP_ERROR", e.to_string()))?;
+
+    let mut request = client.request(method, url);
+    for header in &input.headers {
+        let name = header.name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        request = request.header(name, header.value.as_str());
+    }
+    if let Some(body) = input.body {
+        request = request.body(body);
+    }
+
+    let started = std::time::Instant::now();
+    let response = request
+        .send()
+        .await
+        .map_err(|e| IpcError::new("HTTP_ERROR", e.to_string()))?;
+    let status = response.status();
+    let headers = response
+        .headers()
+        .iter()
+        .map(|(name, value)| HttpHeader {
+            name: name.to_string(),
+            value: String::from_utf8_lossy(value.as_bytes()).to_string(),
+        })
+        .collect();
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| IpcError::new("HTTP_ERROR", e.to_string()))?;
+
+    let mut body =
+        String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_HTTP_BODY_BYTES)]).to_string();
+    if bytes.len() > MAX_HTTP_BODY_BYTES {
+        body.push_str("\n\n… response truncated at 1 MB");
+    }
+
+    Ok(HttpResponseOutput {
+        status: status.as_u16(),
+        headers,
+        body,
+        duration_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+/// Diagnose site roots, DNS resolution, proxy upstreams, and installed runtimes.
+#[tauri::command]
+#[specta::specta]
+pub async fn run_config_doctor(state: State<'_, AppState>) -> Result<Vec<Diagnostic>, IpcError> {
+    let db = state.db.clone();
+    let (sites, routes, runtimes) = tokio::task::spawn_blocking(move || {
+        Ok::<_, CoreError>((
+            db.list_sites()?,
+            db.list_proxy_routes()?,
+            db.list_runtimes()?,
+        ))
+    })
+    .await
+    .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+    .map_err(IpcError::from)?;
+
+    let mut diagnostics = Vec::new();
+
+    for site in &sites {
+        let root = std::path::Path::new(&site.path).join(&site.document_root);
+        if root.is_dir() {
+            diagnostics.push(Diagnostic {
+                id: format!("site-root-{}", site.id),
+                severity: DiagnosticSeverity::Ok,
+                title: format!("{} document root exists", site.name),
+                detail: root.display().to_string(),
+            });
+        } else {
+            diagnostics.push(Diagnostic {
+                id: format!("site-root-{}", site.id),
+                severity: DiagnosticSeverity::Error,
+                title: format!("{} document root is missing", site.name),
+                detail: format!(
+                    "{} does not exist. Fix the site path in Sites.",
+                    root.display()
+                ),
+            });
+        }
+
+        let lookup = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            tokio::net::lookup_host((site.domain.as_str(), 80)),
+        )
+        .await;
+        let loopback = match lookup {
+            Ok(Ok(addrs)) => {
+                let mut any = false;
+                let mut all_loopback = true;
+                for addr in addrs {
+                    any = true;
+                    all_loopback &= addr.ip().is_loopback();
+                }
+                any && all_loopback
+            }
+            _ => false,
+        };
+        diagnostics.push(Diagnostic {
+            id: format!("site-dns-{}", site.id),
+            severity: if loopback {
+                DiagnosticSeverity::Ok
+            } else {
+                DiagnosticSeverity::Warning
+            },
+            title: format!("{} DNS for {}", if loopback { "resolves" } else { "does not resolve" }, site.domain),
+            detail: if loopback {
+                "Resolves to localhost.".to_string()
+            } else {
+                format!(
+                    "{} does not resolve to 127.0.0.1. Enable the local .test DNS routing in System.",
+                    site.domain
+                )
+            },
+        });
+    }
+
+    for route in &routes {
+        let authority = route
+            .upstream
+            .trim_start_matches("http://")
+            .trim_start_matches("https://");
+        let reachable = tokio::time::timeout(
+            std::time::Duration::from_millis(750),
+            tokio::net::TcpStream::connect(authority),
+        )
+        .await
+        .map(|result| result.is_ok())
+        .unwrap_or(false);
+        diagnostics.push(Diagnostic {
+            id: format!("route-upstream-{}", route.id),
+            severity: if reachable {
+                DiagnosticSeverity::Ok
+            } else {
+                DiagnosticSeverity::Warning
+            },
+            title: format!(
+                "{} upstream {}",
+                route.domain,
+                if reachable {
+                    "is reachable"
+                } else {
+                    "is not accepting connections"
+                }
+            ),
+            detail: route.upstream.clone(),
+        });
+    }
+
+    for runtime in &runtimes {
+        let exists = std::path::Path::new(&runtime.install_path).is_dir();
+        diagnostics.push(Diagnostic {
+            id: format!("runtime-{}", runtime.id),
+            severity: if exists {
+                DiagnosticSeverity::Ok
+            } else {
+                DiagnosticSeverity::Error
+            },
+            title: format!(
+                "{:?} {} {} on disk",
+                runtime.kind,
+                runtime.version,
+                if exists { "is installed" } else { "is missing" }
+            ),
+            detail: runtime.install_path.clone(),
+        });
+    }
+
+    if sites.is_empty() && routes.is_empty() && runtimes.is_empty() {
+        diagnostics.push(Diagnostic {
+            id: "empty-environment".to_string(),
+            severity: DiagnosticSeverity::Ok,
+            title: "Nothing to check yet".to_string(),
+            detail: "Add a site or install a runtime, then run the doctor again.".to_string(),
+        });
+    }
+
+    Ok(diagnostics)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn http_client_sends_request_and_reads_response() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test server");
+        let addr = listener.local_addr().expect("server addr");
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept request");
+            let mut buffer = [0_u8; 1024];
+            let _ = socket.read(&mut buffer).await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 201 Created\r\nContent-Length: 7\r\nX-Test: yes\r\n\r\ncreated",
+                )
+                .await
+                .expect("write response");
+        });
+
+        let response = send_http_request(HttpRequestInput {
+            method: "POST".to_string(),
+            url: format!("http://{addr}/items"),
+            headers: vec![HttpHeader {
+                name: "Content-Type".to_string(),
+                value: "application/json".to_string(),
+            }],
+            body: Some("{}".to_string()),
+        })
+        .await
+        .expect("send request");
+
+        assert_eq!(response.status, 201);
+        assert_eq!(response.body, "created");
+        assert!(response
+            .headers
+            .iter()
+            .any(|header| header.name == "x-test" && header.value == "yes"));
+    }
+
+    #[tokio::test]
+    async fn http_client_rejects_non_http_urls() {
+        let error = send_http_request(HttpRequestInput {
+            method: "GET".to_string(),
+            url: "file:///etc/passwd".to_string(),
+            headers: Vec::new(),
+            body: None,
+        })
+        .await
+        .expect_err("non-http URL must be rejected");
+        assert_eq!(error.code, "INVALID_URL");
+    }
 }

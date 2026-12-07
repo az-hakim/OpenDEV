@@ -5,10 +5,15 @@ import {
   type AppSettings,
   type CreateSiteInput,
   type DbConnectionInfo,
+  type Diagnostic,
+  type HttpRequestInput,
+  type HttpResponseOutput,
   type InstalledRuntime,
   type IpcError,
+  type ListeningPort,
   type LogEntry,
   type ManifestArtifact,
+  type ProxyRoute,
   type Result,
   type RuntimeKind,
   type ServiceRecord,
@@ -107,6 +112,34 @@ export const ipc = {
 
   async listDatabaseConnections(): Promise<DbConnectionInfo[]> {
     return unwrap(await commands.listDatabaseConnections());
+  },
+
+  async listListeningPorts(): Promise<ListeningPort[]> {
+    return unwrap(await commands.listListeningPorts());
+  },
+
+  async killPortProcess(pid: number): Promise<void> {
+    unwrap(await commands.killPortProcess(pid));
+  },
+
+  async listProxyRoutes(): Promise<ProxyRoute[]> {
+    return unwrap(await commands.listProxyRoutes());
+  },
+
+  async saveProxyRoute(domain: string, upstream: string): Promise<ProxyRoute> {
+    return unwrap(await commands.saveProxyRoute(domain, upstream));
+  },
+
+  async deleteProxyRoute(routeId: string): Promise<void> {
+    unwrap(await commands.deleteProxyRoute(routeId));
+  },
+
+  async sendHttpRequest(input: HttpRequestInput): Promise<HttpResponseOutput> {
+    return unwrap(await commands.sendHttpRequest(input));
+  },
+
+  async runConfigDoctor(): Promise<Diagnostic[]> {
+    return unwrap(await commands.runConfigDoctor());
   },
 
   async getSettings(): Promise<AppSettings> {

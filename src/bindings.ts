@@ -117,7 +117,7 @@ async deleteSite(siteId: string) : Promise<Result<null, IpcError>> {
 }
 },
 /**
- * Preview the generated Caddyfile configuration for all registered sites.
+ * Preview the generated Caddyfile configuration for all registered sites and proxy routes.
  */
 async previewCaddyfile() : Promise<Result<string, IpcError>> {
     try {
@@ -221,6 +221,83 @@ async uninstallRuntime(runtimeId: string) : Promise<Result<null, IpcError>> {
 async setDefaultRuntime(runtimeId: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_default_runtime", { runtimeId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * List every TCP port currently listening on the host.
+ */
+async listListeningPorts() : Promise<Result<ListeningPort[], IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_listening_ports") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Terminate the process holding a port.
+ */
+async killPortProcess(pid: number) : Promise<Result<null, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("kill_port_process", { pid }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * List reverse-proxy routes for non-PHP/Node upstreams.
+ */
+async listProxyRoutes() : Promise<Result<ProxyRoute[], IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_proxy_routes") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Create or update a reverse-proxy route from a local domain to a localhost upstream.
+ */
+async saveProxyRoute(domain: string, upstream: string) : Promise<Result<ProxyRoute, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_proxy_route", { domain, upstream }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Delete a reverse-proxy route.
+ */
+async deleteProxyRoute(routeId: string) : Promise<Result<null, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_proxy_route", { routeId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Send an HTTP request from the built-in client and return the response.
+ */
+async sendHttpRequest(input: HttpRequestInput) : Promise<Result<HttpResponseOutput, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("send_http_request", { input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Diagnose site roots, DNS resolution, proxy upstreams, and installed runtimes.
+ */
+async runConfigDoctor() : Promise<Result<Diagnostic[], IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("run_config_doctor") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -374,6 +451,94 @@ export type DbEngine =
  */
 "redis"
 /**
+ * Single result from the config doctor checks.
+ */
+export type Diagnostic = { 
+/**
+ * Stable identifier of the check.
+ */
+id: string; 
+/**
+ * Finding severity.
+ */
+severity: DiagnosticSeverity; 
+/**
+ * Short human-readable title.
+ */
+title: string; 
+/**
+ * Explanation and suggested fix.
+ */
+detail: string }
+/**
+ * Severity of a config doctor finding.
+ */
+export type DiagnosticSeverity = 
+/**
+ * Everything checked out.
+ */
+"ok" | 
+/**
+ * Likely to cause problems but the app can still run.
+ */
+"warning" | 
+/**
+ * Broken configuration that will stop a site or service from working.
+ */
+"error"
+/**
+ * Single HTTP header sent by the built-in request client.
+ */
+export type HttpHeader = { 
+/**
+ * Header name.
+ */
+name: string; 
+/**
+ * Header value.
+ */
+value: string }
+/**
+ * Request payload for the built-in HTTP request client.
+ */
+export type HttpRequestInput = { 
+/**
+ * HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS).
+ */
+method: string; 
+/**
+ * Absolute `http://` or `https://` URL.
+ */
+url: string; 
+/**
+ * Request headers.
+ */
+headers: HttpHeader[]; 
+/**
+ * Optional request body.
+ */
+body: string | null }
+/**
+ * Response returned by the built-in HTTP request client.
+ */
+export type HttpResponseOutput = { 
+/**
+ * HTTP status code.
+ */
+status: number; 
+/**
+ * Response headers.
+ */
+headers: HttpHeader[]; 
+/**
+ * Response body (truncated by the backend for very large payloads).
+ */
+body: string; 
+/**
+ * Request duration in milliseconds.
+ */
+duration_ms: number }
+/**
  * Record of an installed runtime/tool stored in SQLite.
  */
 export type InstalledRuntime = { 
@@ -417,6 +582,26 @@ code: string;
  * Human-readable description suitable for UI display.
  */
 message: string }
+/**
+ * A TCP socket currently listening on the host, as shown by the port monitor.
+ */
+export type ListeningPort = { 
+/**
+ * Local IP address the socket is bound to.
+ */
+address: string; 
+/**
+ * Bound TCP port.
+ */
+port: number; 
+/**
+ * Owning process ID when the OS exposes it.
+ */
+pid: number | null; 
+/**
+ * Owning process name when the OS exposes it.
+ */
+process_name: string | null }
 /**
  * Structured log line emitted by the process supervisor or core services.
  */
@@ -529,6 +714,26 @@ export type ProcessLogEvent = {
  * Structured log entry.
  */
 entry: LogEntry }
+/**
+ * Local domain routed to an arbitrary HTTP upstream through Caddy.
+ */
+export type ProxyRoute = { 
+/**
+ * Unique identifier (UUID).
+ */
+id: string; 
+/**
+ * Local domain (e.g. `api.test`).
+ */
+domain: string; 
+/**
+ * Upstream origin (e.g. `http://127.0.0.1:3000`).
+ */
+upstream: string; 
+/**
+ * ISO-8601 creation timestamp.
+ */
+created_at: string }
 /**
  * Supervisor restart policy when a child process exits unexpectedly.
  */

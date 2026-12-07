@@ -39,6 +39,13 @@ fn build_specta() -> Builder<tauri::Wry> {
             commands::install_runtime,
             commands::uninstall_runtime,
             commands::set_default_runtime,
+            commands::list_listening_ports,
+            commands::kill_port_process,
+            commands::list_proxy_routes,
+            commands::save_proxy_route,
+            commands::delete_proxy_route,
+            commands::send_http_request,
+            commands::run_config_doctor,
         ])
         .events(collect_events![
             ServiceStatusChangedEvent,

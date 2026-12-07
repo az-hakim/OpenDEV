@@ -6,8 +6,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::CoreError;
 use crate::models::{
-    AppSettings, CreateSiteInput, InstalledRuntime, RestartPolicy, RollbackEntry, RuntimeKind,
-    ServiceKind, ServiceRecord, ServiceStatus, SiteRecord, ThemePreference,
+    AppSettings, CreateSiteInput, InstalledRuntime, ProxyRoute, RestartPolicy, RollbackEntry,
+    RuntimeKind, ServiceKind, ServiceRecord, ServiceStatus, SiteRecord, ThemePreference,
 };
 
 /// Thread-safe SQLite store for OpenDEV state, services, sites, settings, and rollbacks.
@@ -99,6 +99,13 @@ impl AppDatabase {
                     sha256 TEXT NOT NULL,
                     is_default INTEGER NOT NULL DEFAULT 0,
                     installed_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS proxy_routes (
+                    id TEXT PRIMARY KEY,
+                    domain TEXT NOT NULL UNIQUE,
+                    upstream TEXT NOT NULL,
+                    created_at TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS rollback_state (
@@ -334,6 +341,19 @@ impl AppDatabase {
         };
 
         self.with_conn(|conn| {
+            let routed: Option<String> = conn
+                .query_row(
+                    "SELECT upstream FROM proxy_routes WHERE domain = ?1",
+                    [&record.domain],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if routed.is_some() {
+                return Err(CoreError::Validation(format!(
+                    "{} already belongs to a reverse proxy route",
+                    record.domain
+                )));
+            }
             conn.execute(
                 r#"
                 INSERT INTO sites (id, name, domain, path, document_root, php_version, node_version, https_enabled, xdebug_enabled, created_at)
@@ -365,6 +385,87 @@ impl AppDatabase {
             if changed == 0 {
                 return Err(CoreError::NotFound {
                     entity: "site",
+                    id: id.to_string(),
+                });
+            }
+            Ok(())
+        })
+    }
+
+    /// List reverse-proxy routes ordered by domain.
+    pub fn list_proxy_routes(&self) -> Result<Vec<ProxyRoute>, CoreError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, domain, upstream, created_at FROM proxy_routes ORDER BY domain ASC",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(ProxyRoute {
+                    id: row.get(0)?,
+                    domain: row.get(1)?,
+                    upstream: row.get(2)?,
+                    created_at: row.get(3)?,
+                })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(CoreError::from)
+        })
+    }
+
+    /// Insert a route, or update the upstream when the domain already exists.
+    pub fn save_proxy_route(&self, domain: &str, upstream: &str) -> Result<ProxyRoute, CoreError> {
+        let domain = domain.trim().to_lowercase();
+        let upstream = upstream.trim().to_string();
+        if domain.is_empty() || upstream.is_empty() {
+            return Err(CoreError::Validation(
+                "proxy route needs both a domain and an upstream".to_string(),
+            ));
+        }
+
+        let created_at = Utc::now().to_rfc3339();
+        self.with_conn(|conn| {
+            let site: Option<String> = conn
+                .query_row(
+                    "SELECT name FROM sites WHERE domain = ?1",
+                    [&domain],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if site.is_some() {
+                return Err(CoreError::Validation(format!(
+                    "{domain} is already used by a site"
+                )));
+            }
+
+            let existing: Option<String> = conn
+                .query_row(
+                    "SELECT id FROM proxy_routes WHERE domain = ?1",
+                    [&domain],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let id = existing.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+
+            conn.execute(
+                "INSERT INTO proxy_routes (id, domain, upstream, created_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(domain) DO UPDATE SET upstream = excluded.upstream",
+                params![&id, &domain, &upstream, &created_at],
+            )?;
+
+            Ok(ProxyRoute {
+                id,
+                domain,
+                upstream,
+                created_at,
+            })
+        })
+    }
+
+    /// Delete a reverse-proxy route by ID.
+    pub fn delete_proxy_route(&self, id: &str) -> Result<(), CoreError> {
+        self.with_conn(|conn| {
+            let changed = conn.execute("DELETE FROM proxy_routes WHERE id = ?1", [id])?;
+            if changed == 0 {
+                return Err(CoreError::NotFound {
+                    entity: "proxy route",
                     id: id.to_string(),
                 });
             }
@@ -670,6 +771,57 @@ mod tests {
         assert_eq!(db.list_runtimes().expect("list runtimes").len(), 1);
         assert!(matches!(
             db.delete_runtime(&php.id),
+            Err(CoreError::NotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn proxy_routes_upsert_and_stay_distinct_from_sites() {
+        let db = AppDatabase::open_in_memory().expect("open memory db");
+        let route = db
+            .save_proxy_route("api.test", "http://127.0.0.1:3000")
+            .expect("save route");
+        let updated = db
+            .save_proxy_route("API.test", "http://127.0.0.1:4000")
+            .expect("update route");
+        assert_eq!(updated.id, route.id);
+        let routes = db.list_proxy_routes().expect("list routes");
+        assert_eq!(routes.len(), 1);
+        assert_eq!(routes[0].upstream, "http://127.0.0.1:4000");
+
+        let site = db
+            .create_site(CreateSiteInput {
+                name: "Web".to_string(),
+                domain: "web.test".to_string(),
+                path: "/tmp/web".to_string(),
+                document_root: ".".to_string(),
+                php_version: None,
+                node_version: Some("22".to_string()),
+                https_enabled: true,
+            })
+            .expect("create site");
+        assert!(matches!(
+            db.create_site(CreateSiteInput {
+                name: "API".to_string(),
+                domain: "api.test".to_string(),
+                path: "/tmp/api".to_string(),
+                document_root: ".".to_string(),
+                php_version: None,
+                node_version: None,
+                https_enabled: true,
+            }),
+            Err(CoreError::Validation(_))
+        ));
+        assert!(matches!(
+            db.save_proxy_route(&site.domain, "http://127.0.0.1:5000"),
+            Err(CoreError::Validation(_))
+        ));
+
+        db.delete_proxy_route(&route.id).expect("delete route");
+        assert!(db.list_proxy_routes().expect("list routes").is_empty());
+        assert_eq!(db.list_sites().expect("list sites").len(), 1);
+        assert!(matches!(
+            db.delete_proxy_route(&route.id),
             Err(CoreError::NotFound { .. })
         ));
     }

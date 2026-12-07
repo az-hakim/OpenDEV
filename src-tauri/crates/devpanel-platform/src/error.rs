@@ -18,4 +18,8 @@ pub enum PlatformError {
     /// External OS command returned a non-zero status.
     #[error("system command failed: {0}")]
     CommandFailed(String),
+
+    /// Operating-system socket enumeration failed.
+    #[error("socket enumeration failed: {0}")]
+    SocketEnumeration(String),
 }

@@ -1,0 +1,64 @@
+# Extra tools roadmap
+
+Status of the requested "extra tools" list. `shipped` means a real command, SQLite or
+filesystem work behind it, and at least one automated check; not a placeholder button.
+
+Doing all of these at once would produce 45 half-features, so they ship in batches, in
+milestone order. Anything touching elevation (hosts, DNS, certificates, ports below 1024)
+waits for the allow-listed helper in REQUIREMENTS.md §6.
+
+## Shipped
+
+| Tool | Notes |
+|---|---|
+| Reverse proxy manager | Any `*.test` domain → localhost origin, for non-PHP/Node stacks. Routes appear in the generated Caddyfile. |
+| Port monitor | Live TCP listener table with process name and a kill button. |
+| HTTP request client | Method, URL, headers, body; status, headers, timing, 1 MB body cap. |
+| Config doctor (read-only) | Checks site document roots, `.test` DNS resolution, proxy upstreams, and installed runtime directories. |
+
+Earlier milestones also shipped: SHA-256 verified PHP/Node installs (App Store), the
+process supervisor, and Caddyfile generation for sites.
+
+## Next
+
+| Tool | Why next |
+|---|---|
+| Hosts file editor | The marked-block helper exists; needs the elevated writer plus backup/restore UI. |
+| LAN sharing (QR) | Reverse proxy already binds 127.0.0.1; needs a bind-mode switch and QR rendering. |
+| `devpanel.json` profiles | Serialize settings, sites, proxy routes, and runtime pins; import re-creates them. |
+| Package manager versions (Composer, npm, pnpm, yarn) | Same verified-download pipeline as PHP/Node. |
+| Site scaffolding (Laravel, WordPress, Next.js) | Needs the package manager versions above. |
+| One-click Git clone | Clone into a folder, then create the site; no new dependencies. |
+| Embedded terminal | Needs a PTY crate and an explicit scope decision (it is arbitrary command execution). |
+| Env var manager | `.env` parser exists in `devpanel-core`; needs a global scope and per-site merge. |
+| DB GUI | Read-only table browser + query runner over the existing SQLite/MySQL/Postgres connections. |
+
+## Later
+
+- Webhook inspector with replay (needs a capture listener and persistence).
+- Alternative tunnels: ngrok, Tailscale Funnel (external binaries, accounts).
+- Python, Go, Ruby, Bun, Deno runtimes (verified manifest entries per OS first).
+- MongoDB, Meilisearch, Typesense, Elasticsearch, MinIO, RabbitMQ/NATS, Memcached
+  (the supervisor is generic; each needs a verified artifact and health check).
+- Schema diff and Faker seeding.
+- Queue/scheduler monitor, dump viewer, Xdebug/SPX flame graphs.
+- SSL certificate viewer (waits for the local CA in Milestone 3).
+- Snapshots and scheduled backups (local, Google Drive, S3).
+- Uninstall cleaner (waits for DNS/certificate management).
+- Docker bridge, notifications, plugin manifest system, auto-update and changelog.
+
+## Not planned
+
+- **Java and .NET** — outside the target stacks in REQUIREMENTS.md §2; each adds a large
+  installer surface with no shared code.
+- **AI log explainer / config generator** — needs a model provider, API key storage, and a
+  privacy decision about sending logs off-machine. No provider contract exists yet.
+- **Migration version suggestions** — the importer copies projects today; suggesting a PHP
+  version needs heuristics over framework files and should follow real migration testing.
+
+## Rules for adding any of these
+
+1. No hardcoded download URLs; manifest entries are verified by SHA-256.
+2. Every privileged action goes through the allow-listed helper with a rollback record.
+3. New services bind to `127.0.0.1` and are supervised with logs and a health check.
+4. Each tool gets a test, and a manual run inside the app before release.

@@ -3,9 +3,12 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "@/components/Layout";
 import { AppStorePage } from "@/pages/AppStorePage";
 import { DatabasesPage } from "@/pages/DatabasesPage";
+import { HttpClientPage } from "@/pages/HttpClientPage";
 import { LogsPage } from "@/pages/LogsPage";
 import { MailPage } from "@/pages/MailPage";
 import { OverviewPage } from "@/pages/OverviewPage";
+import { PortsPage } from "@/pages/PortsPage";
+import { ProxyPage } from "@/pages/ProxyPage";
 import { ServicesPage } from "@/pages/ServicesPage";
 import { SitesPage } from "@/pages/SitesPage";
 import { SystemPage } from "@/pages/SystemPage";
@@ -28,9 +31,12 @@ export function App() {
             <Route index element={<OverviewPage />} />
             <Route path="services" element={<ServicesPage />} />
             <Route path="sites" element={<SitesPage />} />
+            <Route path="proxy" element={<ProxyPage />} />
+            <Route path="ports" element={<PortsPage />} />
             <Route path="databases" element={<DatabasesPage />} />
             <Route path="mail" element={<MailPage />} />
             <Route path="logs" element={<LogsPage />} />
+            <Route path="http" element={<HttpClientPage />} />
             <Route path="app-store" element={<AppStorePage />} />
             <Route path="system" element={<SystemPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />

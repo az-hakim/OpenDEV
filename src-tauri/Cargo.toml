@@ -23,6 +23,7 @@ chrono = { version = "0.4", features = ["serde"] }
 directories = "6"
 flate2 = "1"
 hex = "0.4"
+netstat2 = "0.11"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
@@ -71,6 +72,7 @@ devpanel-net = { path = "crates/devpanel-net" }
 devpanel-platform = { path = "crates/devpanel-platform" }
 devpanel-runtimes = { path = "crates/devpanel-runtimes" }
 devpanel-services = { path = "crates/devpanel-services" }
+reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 specta = { workspace = true }

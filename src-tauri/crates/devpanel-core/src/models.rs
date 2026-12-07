@@ -340,3 +340,89 @@ pub struct AppInfo {
     /// SQLite database file path.
     pub db_path: String,
 }
+
+/// A TCP socket currently listening on the host, as shown by the port monitor.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct ListeningPort {
+    /// Local IP address the socket is bound to.
+    pub address: String,
+    /// Bound TCP port.
+    pub port: u16,
+    /// Owning process ID when the OS exposes it.
+    pub pid: Option<u32>,
+    /// Owning process name when the OS exposes it.
+    pub process_name: Option<String>,
+}
+
+/// Local domain routed to an arbitrary HTTP upstream through Caddy.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct ProxyRoute {
+    /// Unique identifier (UUID).
+    pub id: String,
+    /// Local domain (e.g. `api.test`).
+    pub domain: String,
+    /// Upstream origin (e.g. `http://127.0.0.1:3000`).
+    pub upstream: String,
+    /// ISO-8601 creation timestamp.
+    pub created_at: String,
+}
+
+/// Single HTTP header sent by the built-in request client.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct HttpHeader {
+    /// Header name.
+    pub name: String,
+    /// Header value.
+    pub value: String,
+}
+
+/// Request payload for the built-in HTTP request client.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct HttpRequestInput {
+    /// HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS).
+    pub method: String,
+    /// Absolute `http://` or `https://` URL.
+    pub url: String,
+    /// Request headers.
+    pub headers: Vec<HttpHeader>,
+    /// Optional request body.
+    pub body: Option<String>,
+}
+
+/// Response returned by the built-in HTTP request client.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct HttpResponseOutput {
+    /// HTTP status code.
+    pub status: u16,
+    /// Response headers.
+    pub headers: Vec<HttpHeader>,
+    /// Response body (truncated by the backend for very large payloads).
+    pub body: String,
+    /// Request duration in milliseconds.
+    pub duration_ms: u64,
+}
+
+/// Severity of a config doctor finding.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DiagnosticSeverity {
+    /// Everything checked out.
+    Ok,
+    /// Likely to cause problems but the app can still run.
+    Warning,
+    /// Broken configuration that will stop a site or service from working.
+    Error,
+}
+
+/// Single result from the config doctor checks.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct Diagnostic {
+    /// Stable identifier of the check.
+    pub id: String,
+    /// Finding severity.
+    pub severity: DiagnosticSeverity,
+    /// Short human-readable title.
+    pub title: String,
+    /// Explanation and suggested fix.
+    pub detail: String,
+}

@@ -7,8 +7,10 @@ license.workspace = true
 [dependencies]
 async-trait = { workspace = true }
 devpanel-core = { path = "../devpanel-core" }
+netstat2 = { workspace = true }
 serde = { workspace = true }
 specta = { workspace = true }
+sysinfo = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 
