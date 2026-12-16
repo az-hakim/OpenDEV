@@ -17,7 +17,7 @@ export function ServicesPage() {
     svc.id.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const actionError = startService.error ?? stopService.error;
+  const actionError = startService.error ?? stopService.error ?? toggleAutoStart.error;
 
   return (
     <div className="space-y-6">

@@ -1,6 +1,6 @@
 use devpanel_core::{
     create_site_zip, detect_document_root, is_valid_env_key, is_valid_env_value, merge_env_file,
-    new_snapshot_id, replace_file_safely, restore_site_zip, slugify, validate_git_url, AppInfo,
+    new_snapshot_id, restore_site_zip, slugify, validate_git_url, write_env_file, AppInfo,
     AppSettings, CoreError, CreateSiteInput, Diagnostic, DiagnosticSeverity, EnvFile, EnvVariable,
     EnvironmentProfile, HttpHeader, HttpRequestInput, HttpResponseOutput, InstalledRuntime,
     IpcError, ListeningPort, LogEntry, ProfileImportSummary, ProxyRoute, ServiceRecord,
@@ -173,7 +173,12 @@ pub async fn preview_caddyfile(state: State<'_, AppState>) -> Result<String, Ipc
     .await
     .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
     .map_err(IpcError::from)?;
-    Ok(generate_caddyfile(&sites, &routes, 8080, 8443))
+    Ok(generate_caddyfile(
+        &sites,
+        &routes,
+        crate::services::CADDY_HTTP_PORT,
+        crate::services::CADDY_HTTPS_PORT,
+    ))
 }
 
 /// List installed runtimes stored in SQLite.
@@ -302,8 +307,11 @@ pub async fn install_runtime(
     .map_err(|e| IpcError::new("INSTALL_ERROR", e.to_string()))?;
 
     let db = state.db.clone();
+    let cleanup_db = state.db.clone();
+    let installed_id = runtime.id.clone();
+    let installed_path = std::path::PathBuf::from(&runtime.install_path);
     let record = runtime;
-    tokio::task::spawn_blocking(move || -> Result<InstalledRuntime, CoreError> {
+    let saved = tokio::task::spawn_blocking(move || -> Result<InstalledRuntime, CoreError> {
         db.upsert_runtime(&record)?;
         let has_default = db
             .list_runtimes()?
@@ -316,14 +324,26 @@ pub async fn install_runtime(
         db.find_runtime(&record.id)
     })
     .await
-    .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
-    .map_err(IpcError::from)
+    .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?;
+
+    match saved {
+        Ok(runtime) => Ok(runtime),
+        Err(error) => {
+            // Never leave an unpacked runtime that SQLite does not know about.
+            let recorded = cleanup_db.find_runtime(&installed_id).is_ok();
+            if !recorded {
+                let _ = tokio::fs::remove_dir_all(&installed_path).await;
+            }
+            Err(IpcError::from(error))
+        }
+    }
 }
 
 /// Delete an installed runtime from disk and SQLite.
 #[tauri::command]
 #[specta::specta]
 pub async fn uninstall_runtime(
+    app: AppHandle,
     state: State<'_, AppState>,
     runtime_id: String,
 ) -> Result<(), IpcError> {
@@ -343,18 +363,59 @@ pub async fn uninstall_runtime(
 
     let install_path = std::path::PathBuf::from(&runtime.install_path);
     if install_path.exists() {
-        tokio::fs::remove_dir_all(&install_path)
+        let runtimes_root = state.paths.runtimes_dir();
+        let root = runtimes_root
+            .canonicalize()
+            .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
+        let target = install_path
+            .canonicalize()
+            .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
+        if target == root || !target.starts_with(&root) {
+            return Err(IpcError::new(
+                "INVALID_INSTALL_PATH",
+                format!(
+                    "refusing to remove {} because it is outside the runtimes directory",
+                    install_path.display()
+                ),
+            ));
+        }
+        tokio::fs::remove_dir_all(&target)
             .await
             .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
     }
 
+    let kind = runtime.kind;
+    let service_id = crate::services::service_id_for_runtime(kind);
     tokio::task::spawn_blocking(move || -> Result<(), CoreError> {
         db.delete_runtime(&runtime_id)?;
         db.refresh_service_availability()
     })
     .await
     .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from)?;
+
+    if let Some(service_id) = service_id {
+        let lookup_db = state.db.clone();
+        let sid = service_id.to_string();
+        if let Ok(services) = tokio::task::spawn_blocking(move || lookup_db.list_services()).await {
+            if let Ok(service) = services.and_then(|list| {
+                list.into_iter()
+                    .find(|svc| svc.id == sid)
+                    .ok_or(CoreError::NotFound {
+                        entity: "service",
+                        id: sid,
+                    })
+            }) {
+                let _ = ServiceStatusChangedEvent {
+                    service_id: service.id.clone(),
+                    status: service.status,
+                    pid: service.pid,
+                }
+                .emit(&app);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Mark an installed runtime as the default version for its kind.
@@ -845,6 +906,31 @@ pub async fn clone_site_repo(
             format!("{} already exists", target.display()),
         ));
     }
+
+    // Fail before cloning when the domain is already claimed by a site or proxy route.
+    let domain = format!("{slug}.test");
+    let db = state.db.clone();
+    let domain_check = domain.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), CoreError> {
+        let taken = db
+            .list_sites()?
+            .iter()
+            .any(|site| site.domain == domain_check)
+            || db
+                .list_proxy_routes()?
+                .iter()
+                .any(|route| route.domain == domain_check);
+        if taken {
+            return Err(CoreError::Validation(format!(
+                "{domain_check} is already registered"
+            )));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+    .map_err(IpcError::from)?;
+
     tokio::fs::create_dir_all(&projects_dir)
         .await
         .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
@@ -890,7 +976,7 @@ pub async fn clone_site_repo(
 
     let input = CreateSiteInput {
         name: name.trim().to_string(),
-        domain: format!("{slug}.test"),
+        domain,
         path: target.to_string_lossy().to_string(),
         document_root: detect_document_root(&target),
         php_version: None,
@@ -898,10 +984,19 @@ pub async fn clone_site_repo(
         https_enabled: true,
     };
     let db = state.db.clone();
-    let site = tokio::task::spawn_blocking(move || db.create_site(input))
-        .await
-        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
-        .map_err(IpcError::from)?;
+    let created = tokio::task::spawn_blocking(move || db.create_site(input)).await;
+    let site = match created {
+        Ok(Ok(site)) => site,
+        Ok(Err(error)) => {
+            // The folder was cloned by this call and could not be registered.
+            let _ = tokio::fs::remove_dir_all(&target).await;
+            return Err(IpcError::from(error));
+        }
+        Err(error) => {
+            let _ = tokio::fs::remove_dir_all(&target).await;
+            return Err(IpcError::new("TASK_JOIN_ERROR", error.to_string()));
+        }
+    };
     crate::services::sync_caddy_config(state.inner()).await;
     Ok(site)
 }
@@ -995,6 +1090,12 @@ pub async fn save_site_env(
                 format!("'{}' must be single-line and under 8 KB", key),
             ));
         }
+        if normalized.iter().any(|(existing, _)| existing == &key) {
+            return Err(IpcError::new(
+                "DUPLICATE_ENV_KEY",
+                format!("'{key}' is listed more than once"),
+            ));
+        }
         normalized.push((key, variable.value));
     }
 
@@ -1017,21 +1118,9 @@ pub async fn save_site_env(
     };
     let rendered = merge_env_file(&existing, &normalized);
 
-    // Write to a sibling temp file first so a failed write cannot truncate the original.
-    let tmp = path.with_file_name(".env.opendev.tmp");
-    tokio::fs::write(&tmp, rendered)
-        .await
-        .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
-            .await
-            .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
-    }
-    let tmp_for_swap = tmp.clone();
-    let path_for_swap = path.clone();
-    tokio::task::spawn_blocking(move || replace_file_safely(&tmp_for_swap, &path_for_swap))
+    // Write to a unique sibling temp file first so a failed write cannot truncate the original.
+    let path_for_write = path.clone();
+    tokio::task::spawn_blocking(move || write_env_file(&path_for_write, &rendered))
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
         .map_err(IpcError::from)?;

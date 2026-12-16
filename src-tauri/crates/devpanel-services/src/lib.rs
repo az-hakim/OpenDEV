@@ -248,6 +248,7 @@ impl Supervisor {
         let logs_exit = Arc::clone(&self.logs);
         let log_tx_exit = self.log_tx.clone();
         let sid_exit = service_id.to_string();
+        let watched_pid = pid;
 
         tokio::spawn(async move {
             tokio::select! {
@@ -256,11 +257,21 @@ impl Supervisor {
                     let _ = child.wait().await;
                 }
                 status = child.wait() => {
-                    let mut map = children_map.lock().await;
-                    if let Some(removed) = map.remove(&sid_exit) {
-                        let _ = removed.guard.kill_tree();
-                    }
-                    drop(map);
+                    // Only the waiter that still owns this exact child may update state; a
+                    // stop followed by a fresh start for the same service id must not be clobbered.
+                    let removed = {
+                        let mut map = children_map.lock().await;
+                        if map.get(&sid_exit).is_some_and(|child| child.pid == watched_pid) {
+                            map.remove(&sid_exit)
+                        } else {
+                            None
+                        }
+                    };
+                    let Some(removed) = removed else {
+                        return;
+                    };
+                    let _ = removed.guard.kill_tree();
+                    drop(removed);
 
                     let (next_status, level, msg) = match status {
                         Ok(exit) if exit.success() => (

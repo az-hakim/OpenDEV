@@ -220,24 +220,45 @@ where
     let kind_dir = runtimes_root.join(artifact.kind.as_str());
     let final_dir = kind_dir.join(&artifact.version);
     let staging_dir = runtimes_root.join(".staging").join(artifact.id());
+    let backup_dir = kind_dir.join(format!(".{}.old", artifact.id()));
     tokio::fs::create_dir_all(&kind_dir).await?;
-
-    // Reinstalls replace the previous directory; a failed extraction leaves no half install.
-    if final_dir.exists() {
-        tokio::fs::remove_dir_all(&final_dir).await?;
-    }
 
     let archive = archive_path.to_path_buf();
     let url = artifact.url.clone();
     let staging = staging_dir.clone();
     let dest = final_dir.clone();
+    let backup = backup_dir.clone();
     let extraction = tokio::task::spawn_blocking(move || -> Result<(), RuntimeError> {
         if staging.exists() {
             std::fs::remove_dir_all(&staging)?;
         }
         std::fs::create_dir_all(&staging)?;
+        // Extract fully before touching an existing install so a failed unpack keeps it intact.
         extract_archive(&archive, &url, &staging)?;
-        flatten_single_root(&staging, &dest)
+
+        if backup.exists() {
+            std::fs::remove_dir_all(&backup)?;
+        }
+        let had_previous = dest.exists();
+        if had_previous {
+            std::fs::rename(&dest, &backup)?;
+        }
+        match flatten_single_root(&staging, &dest) {
+            Ok(()) => {
+                if had_previous {
+                    let _ = std::fs::remove_dir_all(&backup);
+                }
+                Ok(())
+            }
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&dest);
+                if had_previous {
+                    let _ = std::fs::rename(&backup, &dest);
+                }
+                let _ = std::fs::remove_dir_all(&staging);
+                Err(error)
+            }
+        }
     })
     .await
     .map_err(|e| RuntimeError::Join(e.to_string()))?;
@@ -256,6 +277,11 @@ where
         installed_at: chrono::Utc::now().to_rfc3339(),
     })
 }
+
+/// Longest pause allowed between two chunks while downloading an archive.
+const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Fallback download cap when a manifest entry does not declare its size.
+const FALLBACK_DOWNLOAD_CAP_BYTES: u64 = 512 * 1024 * 1024;
 
 async fn download_verified<F>(
     artifact: &ManifestArtifact,
@@ -284,19 +310,42 @@ where
         )));
     }
 
+    let cap = if artifact.size_bytes > 0 {
+        artifact.size_bytes
+    } else {
+        FALLBACK_DOWNLOAD_CAP_BYTES
+    };
+    if response.content_length().is_some_and(|len| len > cap) {
+        return Err(RuntimeError::Http(format!(
+            "{} is larger than the expected {cap} bytes",
+            artifact.url
+        )));
+    }
+
     let total = response.content_length().unwrap_or(artifact.size_bytes);
     let mut file = tokio::fs::File::create(dest).await?;
     let mut hasher = Sha256::new();
     let mut downloaded = 0_u64;
     on_progress(0, total);
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| RuntimeError::Http(e.to_string()))?
-    {
+    loop {
+        let next = tokio::time::timeout(DOWNLOAD_IDLE_TIMEOUT, response.chunk())
+            .await
+            .map_err(|_| RuntimeError::Http(format!("{} timed out", artifact.url)))?
+            .map_err(|e| RuntimeError::Http(e.to_string()))?;
+        let Some(chunk) = next else {
+            break;
+        };
+        downloaded = downloaded.saturating_add(chunk.len() as u64);
+        if downloaded > cap {
+            drop(file);
+            let _ = tokio::fs::remove_file(dest).await;
+            return Err(RuntimeError::Http(format!(
+                "{} exceeded the expected {cap} bytes",
+                artifact.url
+            )));
+        }
         hasher.update(&chunk);
         file.write_all(&chunk).await?;
-        downloaded += chunk.len() as u64;
         on_progress(downloaded, total);
     }
     file.flush().await?;
@@ -576,6 +625,96 @@ mod tests {
             !tmp.path().join("escape.txt").exists(),
             "entry escaped the destination directory"
         );
+    }
+
+    #[tokio::test]
+    async fn download_larger_than_manifest_size_is_rejected() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test server");
+        let addr = listener.local_addr().expect("server addr");
+        let body = b"hello world".to_vec();
+        let digest = hex::encode(Sha256::digest(&body));
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept request");
+            let mut buffer = [0_u8; 1024];
+            let _ = socket.read(&mut buffer).await;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = socket.write_all(head.as_bytes()).await;
+            let _ = socket.write_all(&body).await;
+        });
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dest = tmp.path().join("archive.zip");
+        let artifact = ManifestArtifact {
+            kind: RuntimeKind::Caddy,
+            version: "2.11.9".to_string(),
+            os: OsKind::Linux,
+            arch: "x86_64".to_string(),
+            url: format!("http://{addr}/caddy.zip"),
+            sha256: digest,
+            size_bytes: 4,
+        };
+        download_verified(&artifact, &dest, &|_, _| {})
+            .await
+            .expect_err("oversized download must fail");
+        assert!(!dest.exists(), "partial download must be removed");
+    }
+
+    #[tokio::test]
+    async fn failed_reinstall_keeps_the_existing_install() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test server");
+        let addr = listener.local_addr().expect("server addr");
+        let bad_archive = b"not a real zip".to_vec();
+        let digest = hex::encode(Sha256::digest(&bad_archive));
+        let served = bad_archive.clone();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept request");
+            let mut buffer = [0_u8; 1024];
+            let _ = socket.read(&mut buffer).await;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                served.len()
+            );
+            let _ = socket.write_all(head.as_bytes()).await;
+            let _ = socket.write_all(&served).await;
+        });
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let existing = tmp.path().join("caddy").join("2.11.9");
+        std::fs::create_dir_all(&existing).expect("existing install");
+        std::fs::write(existing.join("caddy"), "old-binary").expect("write marker");
+        let artifact = ManifestArtifact {
+            kind: RuntimeKind::Caddy,
+            version: "2.11.9".to_string(),
+            os: OsKind::Linux,
+            arch: "x86_64".to_string(),
+            url: format!("http://{addr}/caddy.zip"),
+            sha256: digest,
+            size_bytes: bad_archive.len() as u64,
+        };
+
+        install_artifact(tmp.path(), &artifact, |_, _| {})
+            .await
+            .expect_err("corrupt archive must fail");
+        assert_eq!(
+            std::fs::read_to_string(existing.join("caddy")).expect("old install survives"),
+            "old-binary"
+        );
+        assert!(!tmp
+            .path()
+            .join("caddy")
+            .join(".caddy-2.11.9-linux-x86_64.old")
+            .exists());
     }
 
     #[test]

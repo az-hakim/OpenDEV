@@ -11,6 +11,7 @@ export function ProxyPage() {
 
   const [domain, setDomain] = useState("");
   const [upstream, setUpstream] = useState("http://127.0.0.1:3000");
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -22,6 +23,15 @@ export function ProxyPage() {
   };
 
   const mutationError = saveRoute.error ?? deleteRoute.error;
+
+  const handleDelete = (routeId: string) => {
+    if (confirmDelete !== routeId) {
+      setConfirmDelete(routeId);
+      return;
+    }
+    setConfirmDelete(null);
+    deleteRoute.mutate(routeId);
+  };
 
   return (
     <div className="space-y-6">
@@ -103,13 +113,18 @@ export function ProxyPage() {
                   <span className="font-mono text-xs text-muted-foreground">{route.upstream}</span>
                 </div>
                 <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Delete route ${route.domain}`}
+                  variant={confirmDelete === route.id ? "destructive" : "ghost"}
+                  size={confirmDelete === route.id ? "sm" : "icon"}
+                  aria-label={
+                    confirmDelete === route.id
+                      ? `Confirm delete route ${route.domain}`
+                      : `Delete route ${route.domain}`
+                  }
                   disabled={deleteRoute.isPending}
-                  onClick={() => deleteRoute.mutate(route.id)}
+                  onClick={() => handleDelete(route.id)}
                 >
-                  <Trash2 className="h-4 w-4 text-destructive" />
+                  <Trash2 className="h-4 w-4" />
+                  {confirmDelete === route.id ? "Confirm" : null}
                 </Button>
               </div>
             ))

@@ -231,6 +231,7 @@ export function useRuntimeActions() {
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ["runtimes"] });
+    void queryClient.invalidateQueries({ queryKey: ["services"] });
   };
 
   const installRuntime = useMutation({
@@ -289,6 +290,7 @@ export function useProxyActions() {
   const queryClient = useQueryClient();
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ["proxyRoutes"] });
+    void queryClient.invalidateQueries({ queryKey: ["systemHealth"] });
   };
 
   const saveRoute = useMutation({

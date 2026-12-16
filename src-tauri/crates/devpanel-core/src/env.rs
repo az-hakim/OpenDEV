@@ -10,14 +10,16 @@ pub enum EnvLine {
     Blank(String),
     /// Comment line starting with `#`.
     Comment(String),
-    /// `KEY=VALUE` entry with optional inline comment.
+    /// `KEY=VALUE` entry.
     Pair {
         /// Environment variable name.
         key: String,
         /// Raw or unquoted value.
         value: String,
-        /// Whether value was originally quoted.
+        /// Whether the value is quoted when rendered.
         quoted: bool,
+        /// Whether the line starts with `export `.
+        exported: bool,
     },
 }
 
@@ -59,6 +61,27 @@ pub fn is_valid_env_value(value: &str) -> bool {
     value.len() <= 8192 && !value.contains(['\n', '\r', '\0'])
 }
 
+fn unescape_double_quoted(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// Comment-preserving `.env` representation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvFile {
@@ -81,18 +104,25 @@ impl EnvFile {
                 continue;
             }
             if let Some((left, right)) = raw.split_once('=') {
-                let key = left
-                    .trim()
-                    .strip_prefix("export ")
-                    .unwrap_or(left.trim())
-                    .trim();
+                let left_trimmed = left.trim();
+                let (exported, key) = match left_trimmed.strip_prefix("export") {
+                    Some(rest) if rest.chars().next().is_some_and(char::is_whitespace) => {
+                        (true, rest.trim())
+                    }
+                    _ => (false, left_trimmed),
+                };
                 let right_trimmed = right.trim();
-                let (value, quoted) = if (right_trimmed.starts_with('"')
+                let (value, quoted) = if right_trimmed.starts_with('"')
                     && right_trimmed.ends_with('"')
-                    && right_trimmed.len() >= 2)
-                    || (right_trimmed.starts_with('\'')
-                        && right_trimmed.ends_with('\'')
-                        && right_trimmed.len() >= 2)
+                    && right_trimmed.len() >= 2
+                {
+                    (
+                        unescape_double_quoted(&right_trimmed[1..right_trimmed.len() - 1]),
+                        true,
+                    )
+                } else if right_trimmed.starts_with('\'')
+                    && right_trimmed.ends_with('\'')
+                    && right_trimmed.len() >= 2
                 {
                     (right_trimmed[1..right_trimmed.len() - 1].to_string(), true)
                 } else {
@@ -103,6 +133,7 @@ impl EnvFile {
                         key: key.to_string(),
                         value,
                         quoted,
+                        exported,
                     });
                     continue;
                 }
@@ -125,13 +156,17 @@ impl EnvFile {
     pub fn set(&mut self, key: impl Into<String>, value: impl Into<String>) {
         let key = key.into();
         let value = value.into();
-        let needs_quotes = value.contains(' ') || value.contains('#') || value.is_empty();
+        let needs_quotes = value.is_empty()
+            || value
+                .chars()
+                .any(|c| c.is_whitespace() || matches!(c, '#' | '"' | '\'' | '\\'));
 
         for line in &mut self.lines {
             if let EnvLine::Pair {
                 key: existing,
                 value: existing_val,
                 quoted,
+                ..
             } = line
             {
                 if existing == &key {
@@ -146,6 +181,7 @@ impl EnvFile {
             key,
             value,
             quoted: needs_quotes,
+            exported: false,
         });
     }
 
@@ -178,12 +214,18 @@ impl EnvFile {
                 EnvLine::Blank(raw) | EnvLine::Comment(raw) => {
                     let _ = writeln!(out, "{raw}");
                 }
-                EnvLine::Pair { key, value, quoted } => {
+                EnvLine::Pair {
+                    key,
+                    value,
+                    quoted,
+                    exported,
+                } => {
+                    let prefix = if *exported { "export " } else { "" };
                     if *quoted {
-                        let escaped = value.replace('"', "\\\"");
-                        let _ = writeln!(out, "{key}=\"{escaped}\"");
+                        let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+                        let _ = writeln!(out, "{prefix}{key}=\"{escaped}\"");
                     } else {
-                        let _ = writeln!(out, "{key}={value}");
+                        let _ = writeln!(out, "{prefix}{key}={value}");
                     }
                 }
             }
@@ -216,6 +258,29 @@ pub fn replace_file_safely(tmp: &Path, path: &Path) -> Result<(), CoreError> {
             Err(error.into())
         }
     }
+}
+
+/// Write a `.env` file atomically through a unique sibling temp file (mode 0600 on Unix).
+pub fn write_env_file(path: &Path, contents: &str) -> Result<(), CoreError> {
+    let tmp = path.with_file_name(format!(".env.opendev-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> Result<(), CoreError> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp)?;
+        std::io::Write::write_all(&mut file, contents.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        replace_file_safely(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -276,6 +341,42 @@ mod tests {
         let cleared = merge_env_file(&merged, &[]);
         assert!(!cleared.contains("DB_PORT"));
         assert!(cleared.contains("# Mail"));
+    }
+
+    #[test]
+    fn preserves_export_prefix_and_roundtrips_quoted_values() {
+        let raw = "export APP_ENV=local\nCACHE_PATH=C:\\temp\nQUOTED=\"say \\\"hi\\\" \\\\ bye\"\n";
+        let mut env = EnvFile::parse(raw);
+        assert_eq!(env.get("QUOTED"), Some("say \"hi\" \\ bye"));
+        env.set("QUOTED", "say \"hi\" \\ bye");
+        env.set("MESSAGE", "hello world");
+        let rendered = env.render();
+        assert!(rendered.contains("export APP_ENV=local\n"));
+        assert!(rendered.contains("CACHE_PATH=C:\\temp\n"));
+        assert!(rendered.contains("MESSAGE=\"hello world\"\n"));
+        let reparsed = EnvFile::parse(&rendered);
+        assert_eq!(reparsed.get("QUOTED"), Some("say \"hi\" \\ bye"));
+        assert_eq!(reparsed.get("APP_ENV"), Some("local"));
+    }
+
+    #[test]
+    fn writes_env_file_atomically_without_leaking_temp_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join(".env");
+        std::fs::write(&path, "OLD=1\n").expect("write original");
+        write_env_file(&path, "NEW=2\n").expect("write env");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "NEW=2\n");
+        assert_eq!(
+            std::fs::read_dir(dir.path()).expect("read dir").count(),
+            1,
+            "temp file must be removed"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
     }
 
     #[test]

@@ -183,8 +183,15 @@ mod tests {
             domain: "evil.test\nfile_server /etc/passwd".to_string(),
             ..site.clone()
         };
+        let root = escape_caddy_string(
+            &Path::new(&site.path)
+                .join(&site.document_root)
+                .to_string_lossy(),
+        );
         let cfg = generate_caddyfile(&[site, injected], &[], 8080, 8443);
-        assert!(cfg.contains(r#"root * "/srv/with \"quote\" and \\slash/public""#));
+        assert!(cfg.contains(&format!("root * \"{root}\"")));
+        assert!(root.contains(r#"\"quote\""#));
+        assert!(root.contains(r#"\\slash"#));
         assert!(!cfg.contains("evil.test"));
         assert!(!cfg.contains("/etc/passwd"));
 

@@ -929,16 +929,43 @@ impl AppDatabase {
         })
     }
 
-    /// Delete an installed runtime record.
+    /// Delete an installed runtime record, promoting another version of the same kind when needed.
     pub fn delete_runtime(&self, id: &str) -> Result<(), CoreError> {
         self.with_conn(|conn| {
-            let changed = conn.execute("DELETE FROM runtimes WHERE id = ?1", [id])?;
-            if changed == 0 {
+            let kind: Option<String> = conn
+                .query_row("SELECT kind FROM runtimes WHERE id = ?1", [id], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            let Some(kind) = kind else {
                 return Err(CoreError::NotFound {
                     entity: "runtime",
                     id: id.to_string(),
                 });
+            };
+            let tx = conn.unchecked_transaction()?;
+            tx.execute("DELETE FROM runtimes WHERE id = ?1", [id])?;
+            let has_default: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runtimes WHERE kind = ?1 AND is_default = 1)",
+                [&kind],
+                |row| row.get::<_, i64>(0),
+            )? != 0;
+            if !has_default {
+                let replacement: Option<String> = tx
+                    .query_row(
+                        "SELECT id FROM runtimes WHERE kind = ?1 ORDER BY version DESC LIMIT 1",
+                        [&kind],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if let Some(replacement) = replacement {
+                    tx.execute(
+                        "UPDATE runtimes SET is_default = 1 WHERE id = ?1",
+                        [&replacement],
+                    )?;
+                }
             }
+            tx.commit()?;
             Ok(())
         })
     }
@@ -1174,6 +1201,34 @@ mod tests {
             db.delete_runtime(&php.id),
             Err(CoreError::NotFound { .. })
         ));
+    }
+
+    #[test]
+    fn deleting_the_default_runtime_promotes_another_version() {
+        let db = AppDatabase::open_in_memory().expect("db");
+        let old = InstalledRuntime {
+            id: "php-8.3-linux-x86_64".to_string(),
+            kind: RuntimeKind::Php,
+            version: "8.3.0".to_string(),
+            install_path: "/runtimes/php/8.3.0".to_string(),
+            sha256: "a".repeat(64),
+            is_default: false,
+            installed_at: "2026-12-07T00:00:00Z".to_string(),
+        };
+        let new = InstalledRuntime {
+            id: "php-8.4-linux-x86_64".to_string(),
+            version: "8.4.0".to_string(),
+            is_default: true,
+            ..old.clone()
+        };
+        db.upsert_runtime(&old).expect("insert old");
+        db.upsert_runtime(&new).expect("insert new");
+
+        db.delete_runtime(&new.id).expect("delete default");
+        let remaining = db.list_runtimes().expect("list");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, old.id);
+        assert!(remaining[0].is_default, "survivor becomes default");
     }
 
     #[test]

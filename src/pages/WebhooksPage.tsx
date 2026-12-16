@@ -16,6 +16,8 @@ export function WebhooksPage() {
 
   const [port, setPort] = useState("4040");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
 
   const selected = requests?.find((request) => request.id === selectedId) ?? null;
   const error = start.error ?? stop.error ?? clear.error ?? remove.error;
@@ -93,12 +95,19 @@ export function WebhooksPage() {
           </div>
           <Button
             size="sm"
-            variant="ghost"
-            onClick={() => clear.mutate()}
+            variant={confirmClear ? "destructive" : "ghost"}
+            onClick={() => {
+              if (confirmClear) {
+                setConfirmClear(false);
+                clear.mutate();
+              } else {
+                setConfirmClear(true);
+              }
+            }}
             disabled={!requests?.length || clear.isPending}
           >
             <Trash2 className="h-3.5 w-3.5" />
-            Clear all
+            {confirmClear ? "Confirm clear" : "Clear all"}
           </Button>
         </CardHeader>
         <CardContent>
@@ -144,15 +153,25 @@ export function WebhooksPage() {
                       <div className="text-xs text-muted-foreground">{selected.received_at}</div>
                     </div>
                     <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label="Delete capture"
+                      variant={confirmRemove === selected.id ? "destructive" : "ghost"}
+                      size={confirmRemove === selected.id ? "sm" : "icon"}
+                      aria-label={
+                        confirmRemove === selected.id
+                          ? "Confirm delete capture"
+                          : "Delete capture"
+                      }
                       onClick={() => {
-                        remove.mutate(selected.id);
-                        setSelectedId(null);
+                        if (confirmRemove === selected.id) {
+                          setConfirmRemove(null);
+                          remove.mutate(selected.id);
+                          setSelectedId(null);
+                        } else {
+                          setConfirmRemove(selected.id);
+                        }
                       }}
                     >
-                      <Trash2 className="h-4 w-4 text-destructive" />
+                      <Trash2 className="h-4 w-4" />
+                      {confirmRemove === selected.id ? "Confirm" : null}
                     </Button>
                   </div>
                   <div className="space-y-1 text-xs">

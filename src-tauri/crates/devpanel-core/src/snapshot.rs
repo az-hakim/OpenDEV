@@ -107,28 +107,87 @@ fn write_site_zip(site_dir: &Path, file: File) -> Result<SnapshotSummary, CoreEr
     Ok(summary)
 }
 
+fn has_symlink_component(root: &Path, relative: &Path) -> bool {
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        let std::path::Component::Normal(part) = component else {
+            return true;
+        };
+        current.push(part);
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 /// Extract a snapshot back into `site_dir`, overwriting files that changed since.
+///
+/// The archive is checked against the snapshot limits and against symlinks inside the
+/// site folder before any file is written, so a restore cannot write outside the project.
 pub fn restore_site_zip(zip_path: &Path, site_dir: &Path) -> Result<SnapshotSummary, CoreError> {
-    std::fs::create_dir_all(site_dir)?;
     let file = File::open(zip_path)?;
     let mut archive = ZipArchive::new(file).map_err(|e| CoreError::Validation(e.to_string()))?;
-    let mut summary = SnapshotSummary { files: 0, bytes: 0 };
 
+    let mut planned_files = 0_u64;
+    let mut planned_bytes = 0_u64;
     for index in 0..archive.len() {
-        let mut entry = archive
+        let entry = archive
             .by_index(index)
             .map_err(|e| CoreError::Validation(e.to_string()))?;
         // `enclosed_name` is None for absolute paths and `..`, so traversal is skipped.
         let Some(relative) = entry.enclosed_name() else {
             continue;
         };
-        let destination: PathBuf = site_dir.join(relative);
+        if entry.is_dir() {
+            continue;
+        }
+        planned_files += 1;
+        planned_bytes = planned_bytes.saturating_add(entry.size());
+        if planned_files > SNAPSHOT_MAX_FILES || planned_bytes > SNAPSHOT_MAX_BYTES {
+            return Err(CoreError::Validation(
+                "snapshot is too large to restore (limit 50,000 files / 512 MiB)".to_string(),
+            ));
+        }
+        if has_symlink_component(site_dir, &relative) {
+            return Err(CoreError::Validation(format!(
+                "refusing to restore {} through a symlink",
+                site_dir.join(&relative).display()
+            )));
+        }
+    }
+
+    std::fs::create_dir_all(site_dir)?;
+    let mut summary = SnapshotSummary { files: 0, bytes: 0 };
+
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|e| CoreError::Validation(e.to_string()))?;
+        let Some(relative) = entry.enclosed_name() else {
+            continue;
+        };
+        let destination: PathBuf = site_dir.join(&relative);
         if entry.is_dir() {
             std::fs::create_dir_all(&destination)?;
             continue;
         }
+        if has_symlink_component(site_dir, &relative) {
+            return Err(CoreError::Validation(format!(
+                "refusing to restore {} through a symlink",
+                destination.display()
+            )));
+        }
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent)?;
+        }
+        if std::fs::symlink_metadata(&destination).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(CoreError::Validation(format!(
+                "refusing to overwrite symlink {}",
+                destination.display()
+            )));
         }
         let mut target = File::create(&destination)?;
         std::io::copy(&mut entry, &mut target)?;
@@ -142,6 +201,31 @@ pub fn restore_site_zip(zip_path: &Path, site_dir: &Path) -> Result<SnapshotSumm
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_to_restore_through_symlinks() {
+        use std::io::Write as _;
+
+        let zip_dir = tempfile::tempdir().expect("zip dir");
+        let zip_path = zip_dir.path().join("snap.zip");
+        {
+            let file = File::create(&zip_path).expect("zip file");
+            let mut writer = ZipWriter::new(file);
+            writer
+                .start_file("link/evil.php", SimpleFileOptions::default())
+                .expect("entry");
+            writer.write_all(b"<?php echo 'pwn';").expect("write");
+            writer.finish().expect("finish");
+        }
+
+        let site = tempfile::tempdir().expect("site");
+        let outside = tempfile::tempdir().expect("outside");
+        std::os::unix::fs::symlink(outside.path(), site.path().join("link")).expect("symlink");
+        let error = restore_site_zip(&zip_path, site.path()).expect_err("symlink must be rejected");
+        assert!(matches!(error, CoreError::Validation(_)));
+        assert!(!outside.path().join("evil.php").exists());
+    }
 
     #[test]
     fn zips_site_skipping_dependency_folders_and_restores_it() {

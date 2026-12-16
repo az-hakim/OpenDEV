@@ -3,7 +3,12 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { WebhooksPage } from "./WebhooksPage";
 
-const { getWebhookStatus, listWebhookRequests, startWebhookListener } = vi.hoisted(() => ({
+const {
+  getWebhookStatus,
+  listWebhookRequests,
+  startWebhookListener,
+  clearWebhookRequests,
+} = vi.hoisted(() => ({
   getWebhookStatus: vi.fn().mockResolvedValue({
     listening: false,
     port: 0,
@@ -25,6 +30,7 @@ const { getWebhookStatus, listWebhookRequests, startWebhookListener } = vi.hoist
     port: 4040,
     url: "http://127.0.0.1:4040",
   }),
+  clearWebhookRequests: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/lib/ipc", () => ({
@@ -33,7 +39,7 @@ vi.mock("@/lib/ipc", () => ({
     listWebhookRequests,
     startWebhookListener,
     stopWebhookListener: vi.fn(),
-    clearWebhookRequests: vi.fn(),
+    clearWebhookRequests,
     deleteWebhookRequest: vi.fn(),
   },
 }));
@@ -55,5 +61,22 @@ describe("WebhooksPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     await waitFor(() => expect(startWebhookListener).toHaveBeenCalledWith(4040));
+  });
+
+  it("requires confirmation before clearing captures", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <WebhooksPage />
+      </QueryClientProvider>
+    );
+
+    await screen.findByRole("button", { name: /\/hooks\/test/ });
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(clearWebhookRequests).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm clear" }));
+    await waitFor(() => expect(clearWebhookRequests).toHaveBeenCalled());
   });
 });
