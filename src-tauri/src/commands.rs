@@ -1,11 +1,11 @@
 use devpanel_core::{
     create_site_zip, detect_document_root, is_valid_env_key, is_valid_env_value, merge_env_file,
-    new_snapshot_id, restore_site_zip, slugify, validate_git_url, AppInfo, AppSettings, CoreError,
-    CreateSiteInput, Diagnostic, DiagnosticSeverity, EnvFile, EnvVariable, EnvironmentProfile,
-    HttpHeader, HttpRequestInput, HttpResponseOutput, InstalledRuntime, IpcError, ListeningPort,
-    LogEntry, ProfileImportSummary, ProxyRoute, ServiceRecord, ServiceStatus, SiteEnvFile,
-    SiteRecord, SiteSnapshot, SnapshotSummary, SystemHealth, ThemePreference, WebhookRequest,
-    WebhookStatus, PROFILE_FILE_NAME,
+    new_snapshot_id, replace_file_safely, restore_site_zip, slugify, validate_git_url, AppInfo,
+    AppSettings, CoreError, CreateSiteInput, Diagnostic, DiagnosticSeverity, EnvFile, EnvVariable,
+    EnvironmentProfile, HttpHeader, HttpRequestInput, HttpResponseOutput, InstalledRuntime,
+    IpcError, ListeningPort, LogEntry, ProfileImportSummary, ProxyRoute, ServiceRecord,
+    ServiceStatus, SiteEnvFile, SiteRecord, SiteSnapshot, SnapshotSummary, SystemHealth,
+    ThemePreference, WebhookRequest, WebhookStatus, PROFILE_FILE_NAME,
 };
 use devpanel_db::{default_connection_info, DbConnectionInfo, DbEngine};
 use devpanel_net::{generate_caddyfile, validate_proxy_route};
@@ -975,13 +975,19 @@ pub async fn save_site_env(
     tokio::fs::write(&tmp, rendered)
         .await
         .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
-    if tokio::fs::rename(&tmp, &path).await.is_err() {
-        // Windows cannot rename over an existing file.
-        let _ = tokio::fs::remove_file(&path).await;
-        tokio::fs::rename(&tmp, &path)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
             .await
             .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
     }
+    let tmp_for_swap = tmp.clone();
+    let path_for_swap = path.clone();
+    tokio::task::spawn_blocking(move || replace_file_safely(&tmp_for_swap, &path_for_swap))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)?;
 
     Ok(SiteEnvFile {
         path: path.to_string_lossy().to_string(),
@@ -1106,6 +1112,7 @@ pub async fn create_site_snapshot(
         id: new_snapshot_id(),
         site_id,
         site_name: site.name,
+        site_path: site.path,
         path: zip_path.to_string_lossy().to_string(),
         files: summary.files,
         size_bytes: summary.bytes,
@@ -1143,17 +1150,17 @@ pub async fn delete_site_snapshot(state: State<'_, AppState>, id: String) -> Res
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
         .map_err(IpcError::from)?;
+    match tokio::fs::remove_file(&snapshot.path).await {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(IpcError::new("IO_ERROR", error.to_string())),
+    }
     let record = id.clone();
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || db.delete_site_snapshot(&record))
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
         .map_err(IpcError::from)?;
-    match tokio::fs::remove_file(&snapshot.path).await {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(IpcError::new("IO_ERROR", error.to_string())),
-    }
     Ok(())
 }
 
@@ -1170,12 +1177,18 @@ pub async fn restore_site_snapshot(
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
         .map_err(IpcError::from)?;
-    let site_db = state.db.clone();
-    let site_id = snapshot.site_id.clone();
-    let site = tokio::task::spawn_blocking(move || site_db.get_site(&site_id))
-        .await
-        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
-        .map_err(IpcError::from)?;
+    let site_dir = if !snapshot.site_path.trim().is_empty() {
+        std::path::PathBuf::from(&snapshot.site_path)
+    } else {
+        // Older snapshots did not store the project path; fall back to the registered site.
+        let site_db = state.db.clone();
+        let site_id = snapshot.site_id.clone();
+        let site = tokio::task::spawn_blocking(move || site_db.get_site(&site_id))
+            .await
+            .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+            .map_err(IpcError::from)?;
+        std::path::PathBuf::from(&site.path)
+    };
 
     let zip_path = std::path::PathBuf::from(&snapshot.path);
     if !zip_path.is_file() {
@@ -1184,7 +1197,6 @@ pub async fn restore_site_snapshot(
             format!("{} no longer exists", zip_path.display()),
         ));
     }
-    let site_dir = std::path::PathBuf::from(&site.path);
     tokio::task::spawn_blocking(move || restore_site_zip(&zip_path, &site_dir))
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?

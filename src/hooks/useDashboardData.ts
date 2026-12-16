@@ -29,6 +29,7 @@ export function useServices() {
   return useQuery({
     queryKey: ["services"],
     queryFn: () => ipc.listServices(),
+    refetchInterval: 3_000,
   });
 }
 

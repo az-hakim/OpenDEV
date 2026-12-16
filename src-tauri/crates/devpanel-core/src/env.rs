@@ -1,4 +1,7 @@
 use std::fmt::Write as _;
+use std::path::Path;
+
+use crate::error::CoreError;
 
 /// A single line in a `.env` file, preserving formatting and comments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,6 +192,32 @@ impl EnvFile {
     }
 }
 
+/// Replace `path` with `tmp`, keeping the original if swapping fails.
+///
+/// Unix renames over the destination directly. Windows fails when the destination exists,
+/// so the original is moved aside first and put back on failure.
+pub fn replace_file_safely(tmp: &Path, path: &Path) -> Result<(), CoreError> {
+    match std::fs::rename(tmp, path) {
+        Ok(()) => return Ok(()),
+        Err(error) if !path.exists() => return Err(error.into()),
+        Err(_) => {}
+    }
+    let backup = path.with_file_name(".env.opendev.bak");
+    let _ = std::fs::remove_file(&backup);
+    std::fs::rename(path, &backup)?;
+    match std::fs::rename(tmp, path) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&backup);
+            Ok(())
+        }
+        Err(error) => {
+            let _ = std::fs::rename(&backup, path);
+            let _ = std::fs::remove_file(tmp);
+            Err(error.into())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,5 +276,17 @@ mod tests {
         let cleared = merge_env_file(&merged, &[]);
         assert!(!cleared.contains("DB_PORT"));
         assert!(cleared.contains("# Mail"));
+    }
+
+    #[test]
+    fn safely_replaces_an_existing_env_file() {
+        let tmp_dir = tempfile::tempdir().expect("tempdir");
+        let path = tmp_dir.path().join(".env");
+        let tmp = tmp_dir.path().join(".env.opendev.tmp");
+        std::fs::write(&path, "OLD=1\n").expect("write original");
+        std::fs::write(&tmp, "NEW=2\n").expect("write replacement");
+        replace_file_safely(&tmp, &path).expect("replace");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "NEW=2\n");
+        assert!(!tmp.exists());
     }
 }

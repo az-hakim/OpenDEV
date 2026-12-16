@@ -128,6 +128,7 @@ impl AppDatabase {
                     id TEXT PRIMARY KEY,
                     site_id TEXT NOT NULL,
                     site_name TEXT NOT NULL,
+                    site_path TEXT NOT NULL DEFAULT '',
                     zip_path TEXT NOT NULL,
                     files INTEGER NOT NULL,
                     size_bytes INTEGER NOT NULL,
@@ -145,6 +146,24 @@ impl AppDatabase {
                 );
                 "#,
             )?;
+            // Migration for databases created before snapshots stored the project path.
+            let has_site_path = {
+                let mut stmt = conn.prepare("PRAGMA table_info(site_snapshots)")?;
+                let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+                let mut found = false;
+                for name in names {
+                    if name? == "site_path" {
+                        found = true;
+                    }
+                }
+                found
+            };
+            if !has_site_path {
+                conn.execute(
+                    "ALTER TABLE site_snapshots ADD COLUMN site_path TEXT NOT NULL DEFAULT ''",
+                    [],
+                )?;
+            }
             Ok(())
         })
     }
@@ -764,11 +783,12 @@ impl AppDatabase {
     pub fn save_site_snapshot(&self, snapshot: &SiteSnapshot) -> Result<(), CoreError> {
         self.with_conn(|conn| {
             conn.execute(
-                "INSERT INTO site_snapshots (id, site_id, site_name, zip_path, files, size_bytes, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO site_snapshots (id, site_id, site_name, site_path, zip_path, files, size_bytes, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     snapshot.id,
                     snapshot.site_id,
                     snapshot.site_name,
+                    snapshot.site_path,
                     snapshot.path,
                     snapshot.files,
                     snapshot.size_bytes,
@@ -783,17 +803,18 @@ impl AppDatabase {
     pub fn list_site_snapshots(&self) -> Result<Vec<SiteSnapshot>, CoreError> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, site_id, site_name, zip_path, files, size_bytes, created_at FROM site_snapshots ORDER BY created_at DESC",
+                "SELECT id, site_id, site_name, site_path, zip_path, files, size_bytes, created_at FROM site_snapshots ORDER BY created_at DESC",
             )?;
             let rows = stmt.query_map([], |row| {
                 Ok(SiteSnapshot {
                     id: row.get(0)?,
                     site_id: row.get(1)?,
                     site_name: row.get(2)?,
-                    path: row.get(3)?,
-                    files: row.get::<_, i64>(4)?.max(0) as u64,
-                    size_bytes: row.get::<_, i64>(5)?.max(0) as u64,
-                    created_at: row.get(6)?,
+                    site_path: row.get(3)?,
+                    path: row.get(4)?,
+                    files: row.get::<_, i64>(5)?.max(0) as u64,
+                    size_bytes: row.get::<_, i64>(6)?.max(0) as u64,
+                    created_at: row.get(7)?,
                 })
             })?;
             rows.collect::<Result<Vec<_>, _>>().map_err(CoreError::from)
@@ -804,17 +825,18 @@ impl AppDatabase {
     pub fn find_site_snapshot(&self, id: &str) -> Result<SiteSnapshot, CoreError> {
         self.with_conn(|conn| {
             conn.query_row(
-                "SELECT id, site_id, site_name, zip_path, files, size_bytes, created_at FROM site_snapshots WHERE id = ?1",
+                "SELECT id, site_id, site_name, site_path, zip_path, files, size_bytes, created_at FROM site_snapshots WHERE id = ?1",
                 [id],
                 |row| {
                     Ok(SiteSnapshot {
                         id: row.get(0)?,
                         site_id: row.get(1)?,
                         site_name: row.get(2)?,
-                        path: row.get(3)?,
-                        files: row.get::<_, i64>(4)?.max(0) as u64,
-                        size_bytes: row.get::<_, i64>(5)?.max(0) as u64,
-                        created_at: row.get(6)?,
+                        site_path: row.get(3)?,
+                        path: row.get(4)?,
+                        files: row.get::<_, i64>(5)?.max(0) as u64,
+                        size_bytes: row.get::<_, i64>(6)?.max(0) as u64,
+                        created_at: row.get(7)?,
                     })
                 },
             )
@@ -1398,6 +1420,7 @@ mod tests {
             id: "snap-1".to_string(),
             site_id: "site-1".to_string(),
             site_name: "Shop".to_string(),
+            site_path: "/srv/shop".to_string(),
             path: "/backups/snapshots/shop.zip".to_string(),
             files: 12,
             size_bytes: 2048,

@@ -489,6 +489,8 @@ pub struct SiteSnapshot {
     pub site_id: String,
     /// Site name at capture time.
     pub site_name: String,
+    /// Project folder at capture time, so restoring works even if the site was deleted.
+    pub site_path: String,
     /// Absolute path of the zip file.
     pub path: String,
     /// Number of files stored.

@@ -1204,6 +1204,10 @@ site_id: string;
  */
 site_name: string; 
 /**
+ * Project folder at capture time, so restoring works even if the site was deleted.
+ */
+site_path: string; 
+/**
  * Absolute path of the zip file.
  */
 path: string; 
