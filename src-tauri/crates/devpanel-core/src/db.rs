@@ -278,6 +278,43 @@ impl AppDatabase {
         })
     }
 
+    /// Look up a single managed service by id.
+    pub fn get_service(&self, id: &str) -> Result<ServiceRecord, CoreError> {
+        let services = self.list_services()?;
+        services
+            .into_iter()
+            .find(|service| service.id == id)
+            .ok_or_else(|| CoreError::NotFound {
+                entity: "service",
+                id: id.to_string(),
+            })
+    }
+
+    /// Reset live status on startup: no child processes survive a restart.
+    ///
+    /// A service is `stopped` when a runtime of its kind is installed, otherwise
+    /// `not_installed`.
+    pub fn reconcile_services_on_startup(&self) -> Result<(), CoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE services SET pid = NULL, status = CASE WHEN EXISTS (SELECT 1 FROM runtimes r WHERE r.kind = services.kind) THEN 'stopped' ELSE 'not_installed' END",
+                [],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Refresh availability after a runtime is installed or removed; running services stay untouched.
+    pub fn refresh_service_availability(&self) -> Result<(), CoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE services SET pid = NULL, status = CASE WHEN EXISTS (SELECT 1 FROM runtimes r WHERE r.kind = services.kind) THEN 'stopped' ELSE 'not_installed' END WHERE status IN ('stopped', 'not_installed', 'error')",
+                [],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Toggle `auto_start` for a service.
     pub fn set_service_auto_start(&self, id: &str, auto_start: bool) -> Result<(), CoreError> {
         self.with_conn(|conn| {
@@ -1218,6 +1255,54 @@ mod tests {
         assert_eq!(trimmed.len(), 200, "retention keeps the newest 200");
         db.clear_webhook_requests().expect("clear");
         assert!(db.list_webhook_requests(10).expect("list").is_empty());
+    }
+
+    #[test]
+    fn reconciles_service_status_with_installed_runtimes() {
+        let db = AppDatabase::open_in_memory().expect("db");
+        let caddy = db.get_service("caddy").expect("seeded caddy");
+        assert_eq!(caddy.status, ServiceStatus::NotInstalled);
+
+        db.update_service_runtime("caddy", ServiceStatus::Running, Some(4242), None)
+            .expect("mark running");
+        db.reconcile_services_on_startup().expect("reconcile");
+        let caddy = db.get_service("caddy").expect("caddy");
+        assert_eq!(caddy.status, ServiceStatus::NotInstalled);
+        assert_eq!(caddy.pid, None);
+
+        let runtime = InstalledRuntime {
+            id: "caddy-2.11.9-linux-x86_64".to_string(),
+            kind: RuntimeKind::Caddy,
+            version: "2.11.9".to_string(),
+            install_path: "/runtimes/caddy/2.11.9".to_string(),
+            sha256: "b".repeat(64),
+            is_default: true,
+            installed_at: "2026-12-17T00:00:00Z".to_string(),
+        };
+        db.upsert_runtime(&runtime).expect("install runtime");
+        db.refresh_service_availability().expect("refresh");
+        let caddy = db.get_service("caddy").expect("caddy");
+        assert_eq!(caddy.status, ServiceStatus::Stopped);
+
+        db.update_service_runtime("caddy", ServiceStatus::Running, Some(99), None)
+            .expect("mark running");
+        db.refresh_service_availability()
+            .expect("refresh while running");
+        assert_eq!(
+            db.get_service("caddy").expect("caddy").status,
+            ServiceStatus::Running,
+            "refreshing availability must not hide a live child"
+        );
+
+        db.delete_runtime(&runtime.id).expect("uninstall runtime");
+        db.update_service_runtime("caddy", ServiceStatus::Stopped, None, None)
+            .expect("stopped after uninstall");
+        db.refresh_service_availability()
+            .expect("refresh after uninstall");
+        assert_eq!(
+            db.get_service("caddy").expect("caddy").status,
+            ServiceStatus::NotInstalled
+        );
     }
 
     #[test]

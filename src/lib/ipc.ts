@@ -66,8 +66,8 @@ export const ipc = {
     unwrap(await commands.setServiceAutoStart(serviceId, autoStart));
   },
 
-  async startSupervisorProbe(serviceId: string): Promise<number> {
-    return unwrap(await commands.startSupervisorProbe(serviceId));
+  async startService(serviceId: string): Promise<number> {
+    return unwrap(await commands.startService(serviceId));
   },
 
   async stopSupervisedService(serviceId: string): Promise<void> {

@@ -48,8 +48,8 @@ export function useServiceActions() {
     },
   });
 
-  const startProbe = useMutation({
-    mutationFn: (serviceId: string) => ipc.startSupervisorProbe(serviceId),
+  const startService = useMutation({
+    mutationFn: (serviceId: string) => ipc.startService(serviceId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["services"] });
       void queryClient.invalidateQueries({ queryKey: ["systemHealth"] });
@@ -66,7 +66,7 @@ export function useServiceActions() {
     },
   });
 
-  return { toggleAutoStart, startProbe, stopService };
+  return { toggleAutoStart, startService, stopService };
 }
 
 export function useSites() {

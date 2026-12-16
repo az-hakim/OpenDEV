@@ -386,6 +386,7 @@ pub fn binary_path(kind: RuntimeKind, install_path: &Path) -> PathBuf {
                 .join(if cfg!(windows) { "node.exe" } else { "node" })
         }
         RuntimeKind::Php => install_path.join(if cfg!(windows) { "php.exe" } else { "php" }),
+        RuntimeKind::Caddy => install_path.join(if cfg!(windows) { "caddy.exe" } else { "caddy" }),
         _ => install_path.to_path_buf(),
     }
 }
@@ -443,7 +444,7 @@ mod tests {
     #[test]
     fn builtin_manifest_covers_php_and_node_on_every_target_os() {
         let manifest = RuntimeManifest::builtin().expect("embedded manifest parses");
-        for kind in [RuntimeKind::Php, RuntimeKind::Node] {
+        for kind in [RuntimeKind::Php, RuntimeKind::Node, RuntimeKind::Caddy] {
             for os in [OsKind::Windows, OsKind::MacOs, OsKind::Linux] {
                 assert!(
                     manifest
@@ -463,6 +464,23 @@ mod tests {
             );
             assert!(artifact.url.starts_with("https://"));
         }
+    }
+
+    #[test]
+    fn resolves_primary_binaries() {
+        let root = Path::new("/runtimes");
+        assert_eq!(
+            binary_path(RuntimeKind::Caddy, root)
+                .file_name()
+                .and_then(|n| n.to_str()),
+            Some(if cfg!(windows) { "caddy.exe" } else { "caddy" })
+        );
+        assert_eq!(
+            binary_path(RuntimeKind::Php, root)
+                .file_name()
+                .and_then(|n| n.to_str()),
+            Some(if cfg!(windows) { "php.exe" } else { "php" })
+        );
     }
 
     #[test]

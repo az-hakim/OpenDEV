@@ -10,12 +10,14 @@ export function ServicesPage() {
   const navigate = useNavigate();
   const { searchQuery, setLogServiceFilter } = useUiStore();
   const { data: services, isLoading, isError, error } = useServices();
-  const { toggleAutoStart, startProbe, stopService } = useServiceActions();
+  const { toggleAutoStart, startService, stopService } = useServiceActions();
 
   const filtered = (services ?? []).filter((svc) =>
     svc.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     svc.id.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  const actionError = startService.error ?? stopService.error;
 
   return (
     <div className="space-y-6">
@@ -25,6 +27,12 @@ export function ServicesPage() {
           Manage local servers bound to 127.0.0.1 with process-group supervision and log capture.
         </p>
       </div>
+
+      {actionError ? (
+        <p className="text-sm text-destructive">
+          {actionError instanceof Error ? actionError.message : "Service action failed"}
+        </p>
+      ) : null}
 
       {isLoading ? (
         <p className="text-sm text-muted-foreground">Loading services...</p>
@@ -109,12 +117,16 @@ export function ServicesPage() {
                     ) : (
                       <Button
                         size="sm"
-                        disabled={startProbe.isPending}
-                        onClick={() => startProbe.mutate(svc.id)}
-                        title="Starts supervisor probe process until service runtime is installed"
+                        disabled={startService.isPending || svc.status === "not_installed"}
+                        onClick={() => startService.mutate(svc.id)}
+                        title={
+                          svc.status === "not_installed"
+                            ? "Install this runtime from the App Store first"
+                            : undefined
+                        }
                       >
                         <Play className="h-3.5 w-3.5" />
-                        Start Probe
+                        Start
                       </Button>
                     )}
                   </div>

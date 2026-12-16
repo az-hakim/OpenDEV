@@ -51,11 +51,11 @@ async setServiceAutoStart(serviceId: string, autoStart: boolean) : Promise<Resul
 }
 },
 /**
- * Start a dummy supervised process to exercise the process supervisor end-to-end.
+ * Start the installed runtime for a managed service.
  */
-async startSupervisorProbe(serviceId: string) : Promise<Result<number, IpcError>> {
+async startService(serviceId: string) : Promise<Result<number, IpcError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("start_supervisor_probe", { serviceId }) };
+    return { status: "ok", data: await TAURI_INVOKE("start_service", { serviceId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

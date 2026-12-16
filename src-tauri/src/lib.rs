@@ -2,6 +2,7 @@
 
 mod commands;
 mod events;
+mod services;
 mod state;
 mod tray;
 mod webhook;
@@ -24,7 +25,7 @@ fn build_specta() -> Builder<tauri::Wry> {
             commands::get_system_health,
             commands::list_services,
             commands::set_service_auto_start,
-            commands::start_supervisor_probe,
+            commands::start_service,
             commands::stop_supervised_service,
             commands::get_recent_logs,
             commands::list_sites,
@@ -114,6 +115,11 @@ pub fn run() {
         .setup(move |app| {
             specta_builder.mount_events(app);
             tray::setup_tray(app.handle())?;
+
+            let handle_autostart = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                services::auto_start_from_handle(handle_autostart).await;
+            });
 
             let handle_logs = app.handle().clone();
             let mut log_rx = supervisor_for_logs.subscribe_logs();

@@ -28,6 +28,7 @@ impl AppState {
         let paths = AppPaths::resolve()?;
         paths.ensure_dirs()?;
         let db = AppDatabase::open(&paths.db_path())?;
+        db.reconcile_services_on_startup()?;
         let platform = devpanel_platform::current_platform();
         let supervisor = Arc::new(Supervisor::new(db.clone(), platform.process_group));
 

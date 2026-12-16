@@ -3,9 +3,9 @@ use devpanel_core::{
     new_snapshot_id, restore_site_zip, slugify, validate_git_url, AppInfo, AppSettings, CoreError,
     CreateSiteInput, Diagnostic, DiagnosticSeverity, EnvFile, EnvVariable, EnvironmentProfile,
     HttpHeader, HttpRequestInput, HttpResponseOutput, InstalledRuntime, IpcError, ListeningPort,
-    LogEntry, OsKind, ProfileImportSummary, ProxyRoute, RestartPolicy, ServiceRecord,
-    ServiceStatus, SiteEnvFile, SiteRecord, SiteSnapshot, SnapshotSummary, SystemHealth,
-    ThemePreference, WebhookRequest, WebhookStatus, PROFILE_FILE_NAME,
+    LogEntry, ProfileImportSummary, ProxyRoute, ServiceRecord, ServiceStatus, SiteEnvFile,
+    SiteRecord, SiteSnapshot, SnapshotSummary, SystemHealth, ThemePreference, WebhookRequest,
+    WebhookStatus, PROFILE_FILE_NAME,
 };
 use devpanel_db::{default_connection_info, DbConnectionInfo, DbEngine};
 use devpanel_net::{generate_caddyfile, validate_proxy_route};
@@ -13,7 +13,6 @@ use devpanel_platform::ports::{
     kill_process as terminate_process, list_listening_ports as scan_listening_ports,
 };
 use devpanel_runtimes::{install_artifact, ManifestArtifact, RuntimeManifest};
-use devpanel_services::ProcessSpec;
 use tauri::{AppHandle, State};
 use tauri_specta::Event;
 
@@ -73,57 +72,15 @@ pub async fn set_service_auto_start(
         .map_err(IpcError::from)
 }
 
-/// Start a dummy supervised process to exercise the process supervisor end-to-end.
+/// Start the installed runtime for a managed service.
 #[tauri::command]
 #[specta::specta]
-pub async fn start_supervisor_probe(
+pub async fn start_service(
     app: AppHandle,
     state: State<'_, AppState>,
     service_id: String,
 ) -> Result<u32, IpcError> {
-    let (program, args) = if state.os == OsKind::Windows {
-        (
-            std::path::PathBuf::from("cmd"),
-            vec![
-                "/C".to_string(),
-                format!("echo OpenDEV probe running for {service_id} && ping -n 30 127.0.0.1 >nul"),
-            ],
-        )
-    } else {
-        (
-            std::path::PathBuf::from("sh"),
-            vec![
-                "-c".to_string(),
-                format!("echo 'OpenDEV probe running for {service_id}'; sleep 30"),
-            ],
-        )
-    };
-
-    let log_file = state.paths.logs_dir().join(format!("{service_id}.log"));
-    let pid = state
-        .supervisor
-        .start_process(
-            &service_id,
-            ProcessSpec {
-                program,
-                args,
-                working_dir: None,
-                env: Vec::new(),
-                log_file,
-                restart_policy: RestartPolicy::Never,
-            },
-        )
-        .await
-        .map_err(|e| IpcError::new("SUPERVISOR_ERROR", e.to_string()))?;
-
-    let _ = ServiceStatusChangedEvent {
-        service_id,
-        status: ServiceStatus::Running,
-        pid: Some(pid),
-    }
-    .emit(&app);
-
-    Ok(pid)
+    crate::services::start_service(&app, state.inner(), &service_id).await
 }
 
 /// Stop a running supervised process cleanly.
@@ -184,10 +141,12 @@ pub async fn create_site(
     input: CreateSiteInput,
 ) -> Result<SiteRecord, IpcError> {
     let db = state.db.clone();
-    tokio::task::spawn_blocking(move || db.create_site(input))
+    let site = tokio::task::spawn_blocking(move || db.create_site(input))
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from)?;
+    crate::services::sync_caddy_config(state.inner()).await;
+    Ok(site)
 }
 
 /// Delete a local site by ID.
@@ -198,7 +157,9 @@ pub async fn delete_site(state: State<'_, AppState>, site_id: String) -> Result<
     tokio::task::spawn_blocking(move || db.delete_site(&site_id))
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from)?;
+    crate::services::sync_caddy_config(state.inner()).await;
+    Ok(())
 }
 
 /// Preview the generated Caddyfile configuration for all registered sites and proxy routes.
@@ -351,6 +312,7 @@ pub async fn install_runtime(
         if !has_default {
             db.set_default_runtime(&record.id)?;
         }
+        db.refresh_service_availability()?;
         db.find_runtime(&record.id)
     })
     .await
@@ -373,6 +335,12 @@ pub async fn uninstall_runtime(
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
         .map_err(IpcError::from)?;
 
+    if let Some(service_id) = crate::services::service_id_for_runtime(runtime.kind) {
+        if state.supervisor.is_running(service_id).await {
+            let _ = state.supervisor.stop_process(service_id).await;
+        }
+    }
+
     let install_path = std::path::PathBuf::from(&runtime.install_path);
     if install_path.exists() {
         tokio::fs::remove_dir_all(&install_path)
@@ -380,10 +348,13 @@ pub async fn uninstall_runtime(
             .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
     }
 
-    tokio::task::spawn_blocking(move || db.delete_runtime(&runtime_id))
-        .await
-        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
-        .map_err(IpcError::from)
+    tokio::task::spawn_blocking(move || -> Result<(), CoreError> {
+        db.delete_runtime(&runtime_id)?;
+        db.refresh_service_availability()
+    })
+    .await
+    .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+    .map_err(IpcError::from)
 }
 
 /// Mark an installed runtime as the default version for its kind.
@@ -442,10 +413,12 @@ pub async fn save_proxy_route(
     validate_proxy_route(&domain, &upstream)
         .map_err(|e| IpcError::new("VALIDATION_ERROR", e.to_string()))?;
     let db = state.db.clone();
-    tokio::task::spawn_blocking(move || db.save_proxy_route(&domain, &upstream))
+    let route = tokio::task::spawn_blocking(move || db.save_proxy_route(&domain, &upstream))
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from)?;
+    crate::services::sync_caddy_config(state.inner()).await;
+    Ok(route)
 }
 
 /// Delete a reverse-proxy route.
@@ -459,7 +432,9 @@ pub async fn delete_proxy_route(
     tokio::task::spawn_blocking(move || db.delete_proxy_route(&route_id))
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from)?;
+    crate::services::sync_caddy_config(state.inner()).await;
+    Ok(())
 }
 
 /// Largest response body the built-in HTTP client returns to the UI.
@@ -874,10 +849,12 @@ pub async fn clone_site_repo(
         https_enabled: true,
     };
     let db = state.db.clone();
-    tokio::task::spawn_blocking(move || db.create_site(input))
+    let site = tokio::task::spawn_blocking(move || db.create_site(input))
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from)?;
+    crate::services::sync_caddy_config(state.inner()).await;
+    Ok(site)
 }
 
 /// Resolve a site's `.env` path, refusing directories and symlinks that escape the site.
