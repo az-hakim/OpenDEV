@@ -12,7 +12,7 @@ export function MailPage() {
             Local SMTP catcher inbox bound to <span className="font-mono">127.0.0.1:1025</span>.
           </p>
         </div>
-        <Badge variant="muted">SMTP Ready in Milestone 5</Badge>
+        <Badge variant="muted">Not packaged yet</Badge>
       </div>
 
       <Card>
@@ -20,7 +20,8 @@ export function MailPage() {
           <Mail className="mb-3 h-9 w-9 text-muted-foreground" />
           <div className="text-sm font-medium">No captured messages</div>
           <p className="mt-1 max-w-md text-xs text-muted-foreground">
-            Start Mailpit from Services once installed to inspect outgoing HTML, plain text, and MIME headers locally.
+            Mailpit is not in the App Store manifest yet. Once a verified Mailpit build is added,
+            it will run supervised on 127.0.0.1:1025 and captured messages will appear here.
           </p>
         </CardContent>
       </Card>

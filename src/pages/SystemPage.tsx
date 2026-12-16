@@ -54,7 +54,7 @@ export function SystemPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">System</h1>
         <p className="text-sm text-muted-foreground">
-          Application paths, Conflict Guard rollback behavior, and local privileges.
+          Application paths, auto-start behavior, diagnostics, and profile transfer.
         </p>
       </div>
 
@@ -101,20 +101,6 @@ export function SystemPage() {
             {settings ? (
               <>
                 <label className="flex cursor-pointer items-center justify-between gap-4">
-                  <span>Restore stopped conflicting services on exit</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.restore_conflicts_on_exit}
-                    onChange={(e) =>
-                      saveSettings.mutate({
-                        ...settings,
-                        restore_conflicts_on_exit: e.target.checked,
-                      })
-                    }
-                  />
-                </label>
-
-                <label className="flex cursor-pointer items-center justify-between gap-4">
                   <span>Auto-start enabled services when OpenDEV opens</span>
                   <input
                     type="checkbox"
@@ -134,6 +120,13 @@ export function SystemPage() {
                     .{settings.default_tld}
                   </Badge>
                 </div>
+                {saveSettings.isError ? (
+                  <p className="text-xs text-destructive">
+                    {saveSettings.error instanceof Error
+                      ? saveSettings.error.message
+                      : "Could not save settings"}
+                  </p>
+                ) : null}
               </>
             ) : null}
           </CardContent>

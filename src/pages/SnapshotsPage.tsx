@@ -22,6 +22,7 @@ export function SnapshotsPage() {
 
   const [siteId, setSiteId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const activeSiteId = siteId ?? sites?.[0]?.id ?? "";
 
   const handleRestore = (id: string) => {
@@ -31,6 +32,15 @@ export function SnapshotsPage() {
     }
     setConfirmId(null);
     restore.mutate(id);
+  };
+
+  const handleDelete = (id: string) => {
+    if (confirmDelete !== id) {
+      setConfirmDelete(id);
+      return;
+    }
+    setConfirmDelete(null);
+    remove.mutate(id);
   };
 
   const actionError = create.error ?? remove.error ?? restore.error;
@@ -141,13 +151,18 @@ export function SnapshotsPage() {
                     {confirmId === snapshot.id ? "Confirm restore" : "Restore"}
                   </Button>
                   <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Delete snapshot of ${snapshot.site_name}`}
-                    onClick={() => remove.mutate(snapshot.id)}
+                    variant={confirmDelete === snapshot.id ? "destructive" : "ghost"}
+                    size={confirmDelete === snapshot.id ? "sm" : "icon"}
+                    aria-label={
+                      confirmDelete === snapshot.id
+                        ? `Confirm delete snapshot of ${snapshot.site_name}`
+                        : `Delete snapshot of ${snapshot.site_name}`
+                    }
+                    onClick={() => handleDelete(snapshot.id)}
                     disabled={remove.isPending}
                   >
-                    <Trash2 className="h-4 w-4 text-destructive" />
+                    <Trash2 className="h-4 w-4" />
+                    {confirmDelete === snapshot.id ? "Confirm delete" : null}
                   </Button>
                 </div>
               </CardContent>

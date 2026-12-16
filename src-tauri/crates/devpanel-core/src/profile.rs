@@ -7,6 +7,7 @@ use crate::error::CoreError;
 use crate::models::{
     AppSettings, InstalledRuntime, ProxyRoute, RuntimeKind, SiteRecord, DEFAULT_PROFILE_SCHEMA,
 };
+use crate::validate::{is_valid_local_domain, is_valid_proxy_upstream};
 
 /// File name used when exporting a profile into a folder.
 pub const PROFILE_FILE_NAME: &str = "devpanel.json";
@@ -159,21 +160,20 @@ impl EnvironmentProfile {
         if let Some(site) = profile
             .sites
             .iter()
-            .find(|site| site.domain.trim().is_empty())
+            .find(|site| !is_valid_local_domain(&site.domain))
         {
             return Err(CoreError::Validation(format!(
-                "site '{}' has no domain",
-                site.name
+                "site '{}' has an invalid domain '{}'",
+                site.name, site.domain
             )));
         }
-        if profile
-            .proxy_routes
-            .iter()
-            .any(|route| route.domain.trim().is_empty() || route.upstream.trim().is_empty())
-        {
-            return Err(CoreError::Validation(
-                "every proxy route needs a domain and an upstream".to_string(),
-            ));
+        if let Some(route) = profile.proxy_routes.iter().find(|route| {
+            !is_valid_local_domain(&route.domain) || !is_valid_proxy_upstream(&route.upstream)
+        }) {
+            return Err(CoreError::Validation(format!(
+                "proxy route '{}' -> '{}' is invalid",
+                route.domain, route.upstream
+            )));
         }
         Ok(profile)
     }
@@ -235,6 +235,41 @@ mod tests {
         let json = profile.to_json().expect("serialize profile");
         let parsed = EnvironmentProfile::from_json(&json).expect("parse profile");
         assert_eq!(parsed, profile);
+    }
+
+    #[test]
+    fn rejects_invalid_domains_and_upstreams_on_import() {
+        let mut profile = EnvironmentProfile {
+            schema_version: DEFAULT_PROFILE_SCHEMA,
+            exported_at: "2026-12-07T00:00:00Z".to_string(),
+            settings: AppSettings::default(),
+            sites: vec![ProfileSite {
+                name: "Bad".to_string(),
+                domain: "bad.test\n}".to_string(),
+                path: "/srv/bad".to_string(),
+                document_root: ".".to_string(),
+                php_version: None,
+                node_version: None,
+                https_enabled: true,
+                xdebug_enabled: false,
+            }],
+            proxy_routes: Vec::new(),
+            runtimes: Vec::new(),
+        };
+        assert!(EnvironmentProfile::from_json(
+            &serde_json::to_string(&profile).expect("serialize")
+        )
+        .is_err());
+
+        profile.sites.clear();
+        profile.proxy_routes.push(ProfileRoute {
+            domain: "api.test".to_string(),
+            upstream: "http://example.com:3000".to_string(),
+        });
+        assert!(EnvironmentProfile::from_json(
+            &serde_json::to_string(&profile).expect("serialize")
+        )
+        .is_err());
     }
 
     #[test]

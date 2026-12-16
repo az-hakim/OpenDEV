@@ -17,6 +17,8 @@ export function SitesPage() {
   const [httpsEnabled, setHttpsEnabled] = useState(true);
   const [repoUrl, setRepoUrl] = useState("");
   const [repoName, setRepoName] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const actionError = createSite.error ?? deleteSite.error;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -27,7 +29,7 @@ export function SitesPage() {
         domain: "",
         path: path.trim(),
         document_root: documentRoot.trim() || ".",
-        php_version: "8.3",
+        php_version: null,
         node_version: null,
         https_enabled: httpsEnabled,
       },
@@ -60,6 +62,15 @@ export function SitesPage() {
       s.domain.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  const handleDelete = (siteId: string) => {
+    if (confirmDelete !== siteId) {
+      setConfirmDelete(siteId);
+      return;
+    }
+    setConfirmDelete(null);
+    deleteSite.mutate(siteId);
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -68,6 +79,12 @@ export function SitesPage() {
           Serve local projects on <span className="font-mono">*.test</span> domains with per-site PHP, Node.js, and HTTPS.
         </p>
       </div>
+
+      {actionError ? (
+        <p className="text-sm text-destructive">
+          {actionError instanceof Error ? actionError.message : "Site update failed"}
+        </p>
+      ) : null}
 
       <Card>
         <CardHeader>
@@ -202,14 +219,24 @@ export function SitesPage() {
                   <p className="font-mono text-xs text-muted-foreground">
                     {site.path} ({site.document_root})
                   </p>
+                  <p className="font-mono text-xs text-muted-foreground">
+                    {site.https_enabled ? "https" : "http"}://{site.domain}:
+                    {site.https_enabled ? 8443 : 8080}
+                  </p>
                 </div>
                 <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Delete ${site.name}`}
-                  onClick={() => deleteSite.mutate(site.id)}
+                  variant={confirmDelete === site.id ? "destructive" : "ghost"}
+                  size={confirmDelete === site.id ? "sm" : "icon"}
+                  disabled={deleteSite.isPending}
+                  aria-label={
+                    confirmDelete === site.id
+                      ? `Confirm delete ${site.name}`
+                      : `Delete ${site.name}`
+                  }
+                  onClick={() => handleDelete(site.id)}
                 >
-                  <Trash2 className="h-4 w-4 text-destructive" />
+                  <Trash2 className="h-4 w-4" />
+                  {confirmDelete === site.id ? "Confirm delete" : null}
                 </Button>
               </CardContent>
             </Card>

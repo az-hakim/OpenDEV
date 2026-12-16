@@ -3,7 +3,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SnapshotsPage } from "./SnapshotsPage";
 
-const { listSites, listSiteSnapshots, createSiteSnapshot, restoreSiteSnapshot } = vi.hoisted(
+const {
+  listSites,
+  listSiteSnapshots,
+  createSiteSnapshot,
+  deleteSiteSnapshot,
+  restoreSiteSnapshot,
+} = vi.hoisted(
   () => ({
     listSites: vi.fn().mockResolvedValue([{ id: "s1", name: "Shop", domain: "shop.test" }]),
     listSiteSnapshots: vi.fn().mockResolvedValue([
@@ -18,6 +24,7 @@ const { listSites, listSiteSnapshots, createSiteSnapshot, restoreSiteSnapshot } 
       },
     ]),
     createSiteSnapshot: vi.fn().mockResolvedValue({}),
+    deleteSiteSnapshot: vi.fn().mockResolvedValue(undefined),
     restoreSiteSnapshot: vi.fn().mockResolvedValue({ files: 12, bytes: 2048 }),
   })
 );
@@ -27,7 +34,7 @@ vi.mock("@/lib/ipc", () => ({
     listSites,
     listSiteSnapshots,
     createSiteSnapshot,
-    deleteSiteSnapshot: vi.fn(),
+    deleteSiteSnapshot,
     restoreSiteSnapshot,
   },
 }));
@@ -51,5 +58,22 @@ describe("SnapshotsPage", () => {
     expect(restoreSiteSnapshot).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
     await waitFor(() => expect(restoreSiteSnapshot).toHaveBeenCalledWith("snap-1"));
+  });
+
+  it("requires confirmation before deleting a snapshot", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SnapshotsPage />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("/data/backups/snapshots/shop.zip")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Delete snapshot of Shop" }));
+    expect(deleteSiteSnapshot).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete snapshot of Shop" }));
+    await waitFor(() => expect(deleteSiteSnapshot).toHaveBeenCalledWith("snap-1"));
   });
 });

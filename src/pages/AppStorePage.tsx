@@ -34,6 +34,8 @@ export function AppStorePage() {
   const [active, setActive] = useState<ManifestArtifact | null>(null);
   const [progress, setProgress] = useState<{ downloaded: number; total: number } | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
+  const [confirmUninstall, setConfirmUninstall] = useState<string | null>(null);
+  const actionError = uninstallRuntime.error ?? setDefaultRuntime.error;
 
   useEffect(() => {
     const unlisten = ipc.onRuntimeInstallProgress((payload) => {
@@ -90,6 +92,14 @@ export function AppStorePage() {
       {installError ? (
         <Card>
           <CardContent className="p-4 text-sm text-destructive">{installError}</CardContent>
+        </Card>
+      ) : null}
+
+      {actionError ? (
+        <Card>
+          <CardContent className="p-4 text-sm text-destructive">
+            {actionError instanceof Error ? actionError.message : "Runtime action failed"}
+          </CardContent>
         </Card>
       ) : null}
 
@@ -209,13 +219,25 @@ export function AppStorePage() {
                     </Button>
                   )}
                   <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Uninstall ${runtime.id}`}
+                    variant={confirmUninstall === runtime.id ? "destructive" : "ghost"}
+                    size={confirmUninstall === runtime.id ? "sm" : "icon"}
+                    aria-label={
+                      confirmUninstall === runtime.id
+                        ? `Confirm uninstall ${runtime.id}`
+                        : `Uninstall ${runtime.id}`
+                    }
                     disabled={uninstallRuntime.isPending}
-                    onClick={() => uninstallRuntime.mutate(runtime.id)}
+                    onClick={() => {
+                      if (confirmUninstall === runtime.id) {
+                        setConfirmUninstall(null);
+                        uninstallRuntime.mutate(runtime.id);
+                      } else {
+                        setConfirmUninstall(runtime.id);
+                      }
+                    }}
                   >
-                    <Trash2 className="h-4 w-4 text-destructive" />
+                    <Trash2 className="h-4 w-4" />
+                    {confirmUninstall === runtime.id ? "Confirm" : null}
                   </Button>
                 </div>
               </div>

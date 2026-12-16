@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use devpanel_core::{ProxyRoute, SiteRecord};
+use devpanel_core::{is_valid_local_domain, is_valid_proxy_upstream, ProxyRoute, SiteRecord};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use thiserror::Error;
@@ -29,7 +29,18 @@ pub struct PortConflict {
     pub requires_elevation: bool,
 }
 
+fn escape_caddy_string(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+}
+
 /// Generate a Caddyfile binding strictly to `127.0.0.1` for all configured sites and proxy routes.
+///
+/// Entries whose domain or upstream fails validation are skipped so a corrupt or
+/// hand-edited database row can never inject directives into the Caddyfile.
 #[must_use]
 pub fn generate_caddyfile(
     sites: &[SiteRecord],
@@ -47,11 +58,16 @@ pub fn generate_caddyfile(
     let _ = writeln!(out);
 
     for site in sites {
+        let domain = site.domain.trim().to_lowercase();
+        if !is_valid_local_domain(&domain) {
+            continue;
+        }
         let scheme = if site.https_enabled { "https" } else { "http" };
         let root_path = Path::new(&site.path).join(&site.document_root);
-        let _ = writeln!(out, "{scheme}://{} {{", site.domain);
+        let root = escape_caddy_string(&root_path.to_string_lossy());
+        let _ = writeln!(out, "{scheme}://{domain} {{");
         let _ = writeln!(out, "\tbind 127.0.0.1");
-        let _ = writeln!(out, "\troot * \"{}\"", root_path.display());
+        let _ = writeln!(out, "\troot * \"{root}\"");
         let _ = writeln!(out, "\tencode gzip zstd");
         let _ = writeln!(out, "\tfile_server");
         let _ = writeln!(out, "}}");
@@ -59,9 +75,14 @@ pub fn generate_caddyfile(
     }
 
     for route in routes {
-        let _ = writeln!(out, "https://{} {{", route.domain);
+        let domain = route.domain.trim().to_lowercase();
+        let upstream = route.upstream.trim();
+        if !is_valid_local_domain(&domain) || !is_valid_proxy_upstream(upstream) {
+            continue;
+        }
+        let _ = writeln!(out, "https://{domain} {{");
         let _ = writeln!(out, "\tbind 127.0.0.1");
-        let _ = writeln!(out, "\treverse_proxy {}", route.upstream);
+        let _ = writeln!(out, "\treverse_proxy {upstream}");
         let _ = writeln!(out, "}}");
         let _ = writeln!(out);
     }
@@ -72,45 +93,21 @@ pub fn generate_caddyfile(
 /// Validate a proxy route: a plain `*.test` domain and a localhost origin with an explicit port.
 pub fn validate_proxy_route(domain: &str, upstream: &str) -> Result<(), NetError> {
     let domain = domain.trim().to_lowercase();
-    let valid_domain = domain.contains('.')
-        && !domain.starts_with('.')
-        && !domain.ends_with('.')
-        && !domain.contains("..")
-        && domain
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
-    if !valid_domain {
+    if !is_valid_local_domain(&domain) {
         return Err(NetError::InvalidConfig(format!(
             "'{domain}' is not a valid local domain"
         )));
     }
-
     let upstream = upstream.trim();
-    let rest = upstream
-        .strip_prefix("http://")
-        .or_else(|| upstream.strip_prefix("https://"))
-        .ok_or_else(|| {
-            NetError::InvalidConfig("upstream must start with http:// or https://".to_string())
-        })?;
-    if rest.contains('/') {
+    if !upstream.starts_with("http://") && !upstream.starts_with("https://") {
         return Err(NetError::InvalidConfig(
-            "upstream must be an origin without a path".to_string(),
+            "upstream must start with http:// or https://".to_string(),
         ));
     }
-    let (host, port) = rest
-        .rsplit_once(':')
-        .ok_or_else(|| NetError::InvalidConfig("upstream needs an explicit port".to_string()))?;
-    match port.parse::<u16>() {
-        Ok(parsed) if parsed != 0 => {}
-        _ => {
-            return Err(NetError::InvalidConfig(format!(
-                "'{port}' is not a valid port"
-            )))
-        }
-    }
-    if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
+    if !is_valid_proxy_upstream(upstream) {
         return Err(NetError::InvalidConfig(
-            "upstream must point at localhost".to_string(),
+            "upstream must be a localhost origin with an explicit non-zero port and no path"
+                .to_string(),
         ));
     }
     Ok(())
@@ -166,6 +163,38 @@ mod tests {
         assert!(cfg.contains("https://api.test"));
         assert!(cfg.contains("reverse_proxy http://127.0.0.1:3000"));
         assert!(cfg.contains("bind 127.0.0.1"));
+    }
+
+    #[test]
+    fn caddyfile_escapes_paths_and_skips_invalid_rows() {
+        let site = SiteRecord {
+            id: "1".to_string(),
+            name: "Weird".to_string(),
+            domain: "weird.test".to_string(),
+            path: "/srv/with \"quote\" and \\slash".to_string(),
+            document_root: "public".to_string(),
+            php_version: None,
+            node_version: None,
+            https_enabled: true,
+            xdebug_enabled: false,
+            created_at: "2026-12-07T00:00:00Z".to_string(),
+        };
+        let injected = SiteRecord {
+            domain: "evil.test\nfile_server /etc/passwd".to_string(),
+            ..site.clone()
+        };
+        let cfg = generate_caddyfile(&[site, injected], &[], 8080, 8443);
+        assert!(cfg.contains(r#"root * "/srv/with \"quote\" and \\slash/public""#));
+        assert!(!cfg.contains("evil.test"));
+        assert!(!cfg.contains("/etc/passwd"));
+
+        let bad_route = ProxyRoute {
+            id: "r1".to_string(),
+            domain: "api.test".to_string(),
+            upstream: "http://example.com:3000".to_string(),
+            created_at: "2026-12-07T00:00:00Z".to_string(),
+        };
+        assert!(!generate_caddyfile(&[], &[bad_route], 8080, 8443).contains("api.test"));
     }
 
     #[test]

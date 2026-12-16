@@ -11,7 +11,7 @@ export function DatabasesPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Databases</h1>
         <p className="text-sm text-muted-foreground">
-          Localhost database endpoints, quick-connect strings, and backup controls.
+          Localhost database endpoints and quick-connect strings for the bundled engines.
         </p>
       </div>
 

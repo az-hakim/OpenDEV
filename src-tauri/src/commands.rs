@@ -579,7 +579,7 @@ pub async fn run_config_doctor(state: State<'_, AppState>) -> Result<Vec<Diagnos
                 "Resolves to localhost.".to_string()
             } else {
                 format!(
-                    "{} does not resolve to 127.0.0.1. Enable the local .test DNS routing in System.",
+                    "{} does not resolve to 127.0.0.1. Point it at 127.0.0.1 (hosts file or local DNS) to reach Caddy.",
                     site.domain
                 )
             },
@@ -765,10 +765,12 @@ pub async fn import_profile(
     let profile = EnvironmentProfile::from_json(&raw).map_err(IpcError::from)?;
 
     let db = state.db.clone();
-    tokio::task::spawn_blocking(move || db.apply_profile(&profile))
+    let summary = tokio::task::spawn_blocking(move || db.apply_profile(&profile))
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from)?;
+    crate::services::sync_caddy_config(state.inner()).await;
+    Ok(summary)
 }
 
 /// Clone a Git repository into OpenDEV's projects folder and register it as a site.

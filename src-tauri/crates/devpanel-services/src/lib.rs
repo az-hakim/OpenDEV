@@ -154,6 +154,12 @@ impl Supervisor {
         if let Some(parent) = spec.log_file.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
+        // Open the log before spawning so a log-file error cannot leave an untracked child.
+        let log_file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&spec.log_file)
+            .await?;
 
         let mut cmd = Command::new(&spec.program);
         cmd.args(&spec.args)
@@ -170,7 +176,14 @@ impl Supervisor {
 
         let mut child = cmd.spawn()?;
         let pid = child.id().unwrap_or(0);
-        let group_guard = self.process_group.attach_pid(pid)?;
+        let group_guard = match self.process_group.attach_pid(pid) {
+            Ok(guard) => guard,
+            Err(error) => {
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                return Err(error.into());
+            }
+        };
 
         let log_path_str = spec.log_file.to_string_lossy().to_string();
         let db = self.db.clone();
@@ -188,12 +201,6 @@ impl Supervisor {
         .ok();
 
         let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
-
-        let log_file = tokio::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&spec.log_file)
-            .await?;
         let shared_file = Arc::new(Mutex::new(log_file));
 
         if let Some(stdout) = child.stdout.take() {
@@ -385,6 +392,44 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn log_open_failure_does_not_start_or_track_a_child() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db = AppDatabase::open_in_memory().expect("db");
+        let platform = devpanel_platform::current_platform();
+        let supervisor = Supervisor::new(db, platform.process_group);
+        // A directory at the log path makes OpenOptions::open fail before spawn.
+        let log_path = tmp.path().join("not-a-file");
+        tokio::fs::create_dir(&log_path).await.expect("mkdir");
+        let (program, args) = if platform.os == devpanel_core::OsKind::Windows {
+            (
+                PathBuf::from("cmd"),
+                vec!["/C".to_string(), "exit 0".to_string()],
+            )
+        } else {
+            (
+                PathBuf::from("sh"),
+                vec!["-c".to_string(), "sleep 5".to_string()],
+            )
+        };
+        let error = supervisor
+            .start_process(
+                "caddy",
+                ProcessSpec {
+                    program,
+                    args,
+                    working_dir: None,
+                    env: Vec::new(),
+                    log_file: log_path,
+                    restart_policy: RestartPolicy::OnFailure,
+                },
+            )
+            .await
+            .expect_err("log open should fail");
+        assert!(matches!(error, SupervisorError::Io(_)));
+        assert!(!supervisor.is_running("caddy").await);
+    }
 
     #[tokio::test]
     async fn supervises_dummy_process_captures_logs_and_stops_cleanly() {

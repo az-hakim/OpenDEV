@@ -54,7 +54,7 @@ export function LogsPage() {
             </p>
           ) : visibleLogs.length === 0 ? (
             <div className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
-              No log lines captured yet. Start a service or probe from the Services tab.
+              No log lines captured yet. Start a service from the Services tab.
             </div>
           ) : (
             <div className="max-h-[460px] space-y-1 overflow-y-auto rounded-md bg-secondary/50 p-3 font-mono text-xs">

@@ -11,6 +11,7 @@ use crate::models::{
     SiteSnapshot, ThemePreference, WebhookRequest,
 };
 use crate::profile::{EnvironmentProfile, ProfileImportSummary};
+use crate::validate::{is_valid_local_domain, is_valid_proxy_upstream};
 
 /// Thread-safe SQLite store for OpenDEV state, services, sites, settings, and rollbacks.
 #[derive(Clone)]
@@ -400,8 +401,23 @@ impl AppDatabase {
             ));
         }
         let domain = if input.domain.trim().is_empty() {
+            let default_tld = self.get_settings()?.default_tld;
+            let tld = default_tld
+                .trim()
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
+            let tld = if !tld.is_empty()
+                && tld.len() <= 63
+                && !tld.starts_with('-')
+                && !tld.ends_with('-')
+                && tld.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            {
+                tld
+            } else {
+                "test".to_string()
+            };
             format!(
-                "{}.test",
+                "{}.{tld}",
                 name.to_lowercase()
                     .chars()
                     .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
@@ -410,6 +426,11 @@ impl AppDatabase {
         } else {
             input.domain.trim().to_lowercase()
         };
+        if !is_valid_local_domain(&domain) {
+            return Err(CoreError::Validation(format!(
+                "'{domain}' is not a valid local domain"
+            )));
+        }
 
         let record = SiteRecord {
             id: uuid::Uuid::new_v4().to_string(),
@@ -502,10 +523,15 @@ impl AppDatabase {
     pub fn save_proxy_route(&self, domain: &str, upstream: &str) -> Result<ProxyRoute, CoreError> {
         let domain = domain.trim().to_lowercase();
         let upstream = upstream.trim().to_string();
-        if domain.is_empty() || upstream.is_empty() {
-            return Err(CoreError::Validation(
-                "proxy route needs both a domain and an upstream".to_string(),
-            ));
+        if !is_valid_local_domain(&domain) {
+            return Err(CoreError::Validation(format!(
+                "'{domain}' is not a valid local domain"
+            )));
+        }
+        if !is_valid_proxy_upstream(&upstream) {
+            return Err(CoreError::Validation(format!(
+                "'{upstream}' is not a localhost http(s) origin with an explicit port"
+            )));
         }
 
         let created_at = Utc::now().to_rfc3339();
@@ -976,6 +1002,18 @@ impl AppDatabase {
 
     /// Save application settings.
     pub fn save_settings(&self, settings: &AppSettings) -> Result<(), CoreError> {
+        let tld = settings.default_tld.trim().trim_start_matches('.');
+        if tld.is_empty()
+            || tld.len() > 63
+            || tld.starts_with('-')
+            || tld.ends_with('-')
+            || !tld.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        {
+            return Err(CoreError::Validation(format!(
+                "'{}' is not a valid default TLD",
+                settings.default_tld
+            )));
+        }
         let json = serde_json::to_string(settings)?;
         self.with_conn(|conn| {
             conn.execute(
@@ -1114,6 +1152,54 @@ mod tests {
             db.delete_runtime(&php.id),
             Err(CoreError::NotFound { .. })
         ));
+    }
+
+    #[test]
+    fn rejects_invalid_domains_upstreams_and_tlds() {
+        let db = AppDatabase::open_in_memory().expect("open memory db");
+        let bad_site = CreateSiteInput {
+            name: "Bad".to_string(),
+            domain: "bad.test\nfile_server".to_string(),
+            path: "/tmp/bad".to_string(),
+            document_root: ".".to_string(),
+            php_version: None,
+            node_version: None,
+            https_enabled: true,
+        };
+        assert!(matches!(
+            db.create_site(bad_site),
+            Err(CoreError::Validation(_))
+        ));
+        assert!(matches!(
+            db.save_proxy_route("bad.test\n}", "http://127.0.0.1:3000"),
+            Err(CoreError::Validation(_))
+        ));
+        assert!(matches!(
+            db.save_proxy_route("api.test", "http://example.com:3000"),
+            Err(CoreError::Validation(_))
+        ));
+
+        let mut settings = db.get_settings().expect("settings");
+        settings.default_tld = "bad tld".to_string();
+        assert!(matches!(
+            db.save_settings(&settings),
+            Err(CoreError::Validation(_))
+        ));
+
+        settings.default_tld = "localhost".to_string();
+        db.save_settings(&settings).expect("valid tld");
+        let site = db
+            .create_site(CreateSiteInput {
+                name: "Shop".to_string(),
+                domain: String::new(),
+                path: "/tmp/shop".to_string(),
+                document_root: ".".to_string(),
+                php_version: None,
+                node_version: None,
+                https_enabled: true,
+            })
+            .expect("site with default tld");
+        assert_eq!(site.domain, "shop.localhost");
     }
 
     #[test]
