@@ -13,11 +13,11 @@ waits for the allow-listed helper in REQUIREMENTS.md §6.
 |---|---|
 | Reverse proxy manager | Any `*.test` domain → localhost origin, for non-PHP/Node stacks. Routes appear in the generated Caddyfile. |
 | Port monitor | Live TCP listener table with process name and a kill button. |
-| HTTP request client | Method, URL, headers, body; status, headers, timing, 1 MB body cap. |
+| HTTP request client | Method, URL, headers, body; status, headers, timing, streaming 1 MB body cap. |
 | Config doctor (read-only) | Checks site document roots, `.test` DNS resolution, proxy upstreams, and installed runtime directories. |
 | `devpanel.json` profiles | Export sites, proxy routes, default runtimes, and settings; import recreates them, skips duplicates, and reports runtime pins that are not installed. |
 | One-click Git clone | Clone a repo into OpenDEV's projects folder, detect `public/`, and register the `.test` site. |
-| Caddy service (vertical slice) | Caddy 2.11.9 installs from the signed-hash manifest for Linux/macOS/Windows (x86_64 and aarch64), starts under the supervisor with the generated Caddyfile on 127.0.0.1:8080/8443, reloads on site/proxy changes, and auto-starts when enabled. Other seeded services stay `not_installed` until their manifest artifacts exist; stale running state is reconciled on launch. |
+| Caddy service (vertical slice) | Caddy 2.11.9 installs from the signed-hash manifest for Linux/macOS/Windows (x86_64 and aarch64), starts under the supervisor with the generated Caddyfile on 127.0.0.1:8080/8443, reloads on site/proxy changes, keeps Caddy's CA/data under OpenDEV's data directory, and auto-starts when enabled. Other seeded services stay `not_installed` until their manifest artifacts exist; stale running state is reconciled on launch. |
 | Site snapshots | Zip a site folder into the backups directory (skips `node_modules`, `vendor`, `.git`, symlinks; caps at 50,000 files / 512 MiB) and restore it with a two-click confirm; snapshots remember the project path so restore still works after a site is removed. Not scheduled; local only. |
 | Webhook inspector | Local `127.0.0.1` capture listener with start/stop and a port field; shows method, path, headers, body and size for the newest 200 requests. Chunked bodies are rejected, bodies are capped at 1 MB. |
 | Per-site `.env` manager | Read and write a site's `.env` from the UI with comments and line order preserved; rejects invalid names, multi-line values, symlinked files, and files over 256 KB, and writes through a temp file (0600 on Unix, original kept if replacement fails). |

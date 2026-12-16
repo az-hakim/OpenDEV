@@ -44,6 +44,23 @@ pub fn service_id_for_runtime(kind: RuntimeKind) -> Option<&'static str> {
     }
 }
 
+/// Environment that keeps Caddy's local CA, certificates, and storage inside OpenDEV's data dir.
+#[must_use]
+pub fn caddy_env(data_dir: &Path) -> Vec<(String, String)> {
+    let root = data_dir.join("caddy");
+    let vars = [
+        ("HOME", root.clone()),
+        ("USERPROFILE", root.clone()),
+        ("XDG_DATA_HOME", root.join("data")),
+        ("XDG_CONFIG_HOME", root.join("config")),
+        ("APPDATA", root.join("appdata")),
+        ("LOCALAPPDATA", root.join("localappdata")),
+    ];
+    vars.into_iter()
+        .map(|(key, value)| (key.to_string(), value.to_string_lossy().to_string()))
+        .collect()
+}
+
 /// Arguments for running Caddy from a Caddyfile.
 #[must_use]
 pub fn caddy_run_args(config_path: &Path) -> Vec<String> {
@@ -198,6 +215,20 @@ pub async fn start_service(
     };
 
     let log_file = state.paths.logs_dir().join(format!("{}.log", service.id));
+    let env = if service.kind == ServiceKind::Caddy {
+        let env = caddy_env(state.paths.data_dir());
+        for (_, dir) in &env {
+            tokio::fs::create_dir_all(dir).await.map_err(|error| {
+                IpcError::new(
+                    "IO_ERROR",
+                    format!("could not create Caddy data dir {dir}: {error}"),
+                )
+            })?;
+        }
+        env
+    } else {
+        Vec::new()
+    };
     let pid = state
         .supervisor
         .start_process(
@@ -206,7 +237,7 @@ pub async fn start_service(
                 program,
                 args,
                 working_dir: None,
-                env: Vec::new(),
+                env,
                 log_file,
                 restart_policy: service.restart_policy,
             },
@@ -278,6 +309,19 @@ mod tests {
             Some("postgres")
         );
         assert_eq!(service_id_for_runtime(RuntimeKind::Node), None);
+    }
+
+    #[test]
+    fn caddy_environment_stays_under_app_data_dir() {
+        let data = Path::new("/data/opendev");
+        let env = caddy_env(data);
+        assert_eq!(env.len(), 6);
+        for (_, value) in &env {
+            assert!(
+                Path::new(value).starts_with(data.join("caddy")),
+                "{value} escaped the app data dir"
+            );
+        }
     }
 
     #[test]

@@ -439,6 +439,28 @@ pub async fn delete_proxy_route(
 
 /// Largest response body the built-in HTTP client returns to the UI.
 const MAX_HTTP_BODY_BYTES: usize = 1_048_576;
+const HTTP_TRUNCATION_NOTICE: &str = "\n\n… response truncated at 1 MB";
+
+/// Read at most `MAX_HTTP_BODY_BYTES` from the response stream instead of buffering the whole body.
+async fn read_capped_body(response: reqwest::Response) -> Result<String, reqwest::Error> {
+    let mut response = response;
+    let mut bytes = Vec::new();
+    let mut truncated = false;
+    while let Some(chunk) = response.chunk().await? {
+        let remaining = MAX_HTTP_BODY_BYTES.saturating_sub(bytes.len());
+        if chunk.len() > remaining {
+            bytes.extend_from_slice(&chunk[..remaining]);
+            truncated = true;
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let mut body = String::from_utf8_lossy(&bytes).to_string();
+    if truncated {
+        body.push_str(HTTP_TRUNCATION_NOTICE);
+    }
+    Ok(body)
+}
 
 /// Send an HTTP request from the built-in client and return the response.
 #[tauri::command]
@@ -492,16 +514,9 @@ pub async fn send_http_request(input: HttpRequestInput) -> Result<HttpResponseOu
             value: String::from_utf8_lossy(value.as_bytes()).to_string(),
         })
         .collect();
-    let bytes = response
-        .bytes()
+    let body = read_capped_body(response)
         .await
         .map_err(|e| IpcError::new("HTTP_ERROR", e.to_string()))?;
-
-    let mut body =
-        String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_HTTP_BODY_BYTES)]).to_string();
-    if bytes.len() > MAX_HTTP_BODY_BYTES {
-        body.push_str("\n\n… response truncated at 1 MB");
-    }
 
     Ok(HttpResponseOutput {
         status: status.as_u16(),
@@ -690,6 +705,38 @@ mod tests {
             .headers
             .iter()
             .any(|header| header.name == "x-test" && header.value == "yes"));
+    }
+
+    #[tokio::test]
+    async fn http_client_stops_reading_at_one_megabyte() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test server");
+        let addr = listener.local_addr().expect("server addr");
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept request");
+            let mut buffer = [0_u8; 1024];
+            let _ = socket.read(&mut buffer).await;
+            let body = "a".repeat(MAX_HTTP_BODY_BYTES + 4096);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+            let _ = socket.write_all(head.as_bytes()).await;
+            let _ = socket.write_all(body.as_bytes()).await;
+        });
+
+        let response = send_http_request(HttpRequestInput {
+            method: "GET".to_string(),
+            url: format!("http://{addr}/big"),
+            headers: Vec::new(),
+            body: None,
+        })
+        .await
+        .expect("send request");
+
+        assert_eq!(
+            response.body.len(),
+            MAX_HTTP_BODY_BYTES + HTTP_TRUNCATION_NOTICE.len()
+        );
+        assert!(response.body.ends_with("response truncated at 1 MB"));
     }
 
     #[tokio::test]
