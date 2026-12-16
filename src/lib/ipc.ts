@@ -21,6 +21,8 @@ import {
   type ServiceRecord,
   type SiteEnvFile,
   type SiteRecord,
+  type SiteSnapshot,
+  type SnapshotSummary,
   type SystemHealth,
   type ThemePreference,
   type WebhookRequest,
@@ -145,6 +147,22 @@ export const ipc = {
 
   async runConfigDoctor(): Promise<Diagnostic[]> {
     return unwrap(await commands.runConfigDoctor());
+  },
+
+  async createSiteSnapshot(siteId: string): Promise<SiteSnapshot> {
+    return unwrap(await commands.createSiteSnapshot(siteId));
+  },
+
+  async listSiteSnapshots(): Promise<SiteSnapshot[]> {
+    return unwrap(await commands.listSiteSnapshots());
+  },
+
+  async deleteSiteSnapshot(id: string): Promise<void> {
+    unwrap(await commands.deleteSiteSnapshot(id));
+  },
+
+  async restoreSiteSnapshot(id: string): Promise<SnapshotSummary> {
+    return unwrap(await commands.restoreSiteSnapshot(id));
   },
 
   async startWebhookListener(port: number): Promise<WebhookStatus> {

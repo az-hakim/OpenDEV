@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import {
   Activity,
+  Archive,
   Database,
   FileText,
   Globe,
@@ -31,6 +32,7 @@ const NAV_ITEMS = [
   { to: "/services", label: "Services", icon: Server },
   { to: "/sites", label: "Sites", icon: Globe },
   { to: "/env", label: "Environment", icon: FileText },
+  { to: "/snapshots", label: "Snapshots", icon: Archive },
   { to: "/proxy", label: "Proxy", icon: Waypoints },
   { to: "/ports", label: "Ports", icon: Network },
   { to: "/databases", label: "Databases", icon: Database },

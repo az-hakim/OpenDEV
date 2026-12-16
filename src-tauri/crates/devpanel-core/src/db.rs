@@ -8,7 +8,7 @@ use crate::error::CoreError;
 use crate::models::{
     AppSettings, CreateSiteInput, HttpHeader, InstalledRuntime, ProxyRoute, RestartPolicy,
     RollbackEntry, RuntimeKind, ServiceKind, ServiceRecord, ServiceStatus, SiteRecord,
-    ThemePreference, WebhookRequest,
+    SiteSnapshot, ThemePreference, WebhookRequest,
 };
 use crate::profile::{EnvironmentProfile, ProfileImportSummary};
 
@@ -121,6 +121,16 @@ impl AppDatabase {
                 CREATE TABLE IF NOT EXISTS settings (
                     key TEXT PRIMARY KEY,
                     value_json TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS site_snapshots (
+                    id TEXT PRIMARY KEY,
+                    site_id TEXT NOT NULL,
+                    site_name TEXT NOT NULL,
+                    zip_path TEXT NOT NULL,
+                    files INTEGER NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    created_at TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS webhook_requests (
@@ -687,6 +697,87 @@ impl AppDatabase {
         })
     }
 
+
+    /// Persist snapshot metadata.
+    pub fn save_site_snapshot(&self, snapshot: &SiteSnapshot) -> Result<(), CoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO site_snapshots (id, site_id, site_name, zip_path, files, size_bytes, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    snapshot.id,
+                    snapshot.site_id,
+                    snapshot.site_name,
+                    snapshot.path,
+                    snapshot.files,
+                    snapshot.size_bytes,
+                    snapshot.created_at
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// List snapshots newest first.
+    pub fn list_site_snapshots(&self) -> Result<Vec<SiteSnapshot>, CoreError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, site_id, site_name, zip_path, files, size_bytes, created_at FROM site_snapshots ORDER BY created_at DESC",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(SiteSnapshot {
+                    id: row.get(0)?,
+                    site_id: row.get(1)?,
+                    site_name: row.get(2)?,
+                    path: row.get(3)?,
+                    files: row.get::<_, i64>(4)?.max(0) as u64,
+                    size_bytes: row.get::<_, i64>(5)?.max(0) as u64,
+                    created_at: row.get(6)?,
+                })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(CoreError::from)
+        })
+    }
+
+    /// Look up one snapshot by id.
+    pub fn find_site_snapshot(&self, id: &str) -> Result<SiteSnapshot, CoreError> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT id, site_id, site_name, zip_path, files, size_bytes, created_at FROM site_snapshots WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok(SiteSnapshot {
+                        id: row.get(0)?,
+                        site_id: row.get(1)?,
+                        site_name: row.get(2)?,
+                        path: row.get(3)?,
+                        files: row.get::<_, i64>(4)?.max(0) as u64,
+                        size_bytes: row.get::<_, i64>(5)?.max(0) as u64,
+                        created_at: row.get(6)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(|| CoreError::NotFound {
+                entity: "site snapshot",
+                id: id.to_string(),
+            })
+        })
+    }
+
+    /// Delete snapshot metadata (the caller removes the zip file).
+    pub fn delete_site_snapshot(&self, id: &str) -> Result<(), CoreError> {
+        let removed = self.with_conn(|conn| {
+            Ok(conn.execute("DELETE FROM site_snapshots WHERE id = ?1", [id])?)
+        })?;
+        if removed == 0 {
+            return Err(CoreError::NotFound {
+                entity: "site snapshot",
+                id: id.to_string(),
+            });
+        }
+        Ok(())
+    }
+
     /// Look up a single installed runtime by id.
     pub fn find_runtime(&self, id: &str) -> Result<InstalledRuntime, CoreError> {
         let row: Option<(String, String, String, String, String, bool, String)> =
@@ -1128,5 +1219,32 @@ mod tests {
         assert_eq!(trimmed.len(), 200, "retention keeps the newest 200");
         db.clear_webhook_requests().expect("clear");
         assert!(db.list_webhook_requests(10).expect("list").is_empty());
+    }
+
+    #[test]
+    fn stores_and_deletes_snapshot_metadata() {
+        let db = AppDatabase::open_in_memory().expect("db");
+        let snapshot = SiteSnapshot {
+            id: "snap-1".to_string(),
+            site_id: "site-1".to_string(),
+            site_name: "Shop".to_string(),
+            path: "/backups/snapshots/shop.zip".to_string(),
+            files: 12,
+            size_bytes: 2048,
+            created_at: "2026-12-16T00:00:00Z".to_string(),
+        };
+        db.save_site_snapshot(&snapshot).expect("save");
+        let listed = db.list_site_snapshots().expect("list");
+        assert_eq!(listed, vec![snapshot.clone()]);
+        assert_eq!(
+            db.find_site_snapshot("snap-1").expect("find").files,
+            12
+        );
+        db.delete_site_snapshot("snap-1").expect("delete");
+        assert!(db.list_site_snapshots().expect("list").is_empty());
+        assert!(matches!(
+            db.delete_site_snapshot("snap-1"),
+            Err(CoreError::NotFound { .. })
+        ));
     }
 }

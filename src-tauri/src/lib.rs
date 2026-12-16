@@ -58,6 +58,10 @@ fn build_specta() -> Builder<tauri::Wry> {
             commands::list_webhook_requests,
             commands::delete_webhook_request,
             commands::clear_webhook_requests,
+            commands::create_site_snapshot,
+            commands::list_site_snapshots,
+            commands::delete_site_snapshot,
+            commands::restore_site_snapshot,
         ])
         .events(collect_events![
             ServiceStatusChangedEvent,

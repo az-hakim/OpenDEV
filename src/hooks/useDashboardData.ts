@@ -104,6 +104,34 @@ export function useSiteActions() {
   return { createSite, deleteSite, cloneRepo };
 }
 
+export function useSiteSnapshots() {
+  return useQuery({
+    queryKey: ["siteSnapshots"],
+    queryFn: () => ipc.listSiteSnapshots(),
+  });
+}
+
+export function useSnapshotActions() {
+  const queryClient = useQueryClient();
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["siteSnapshots"] });
+  };
+
+  const create = useMutation({
+    mutationFn: (siteId: string) => ipc.createSiteSnapshot(siteId),
+    onSuccess: refresh,
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => ipc.deleteSiteSnapshot(id),
+    onSuccess: refresh,
+  });
+  const restore = useMutation({
+    mutationFn: (id: string) => ipc.restoreSiteSnapshot(id),
+  });
+
+  return { create, remove, restore };
+}
+
 export function useWebhookStatus() {
   return useQuery({
     queryKey: ["webhookStatus"],

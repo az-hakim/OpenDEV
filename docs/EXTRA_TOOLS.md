@@ -17,6 +17,7 @@ waits for the allow-listed helper in REQUIREMENTS.md §6.
 | Config doctor (read-only) | Checks site document roots, `.test` DNS resolution, proxy upstreams, and installed runtime directories. |
 | `devpanel.json` profiles | Export sites, proxy routes, default runtimes, and settings; import recreates them, skips duplicates, and reports runtime pins that are not installed. |
 | One-click Git clone | Clone a repo into OpenDEV's projects folder, detect `public/`, and register the `.test` site. |
+| Site snapshots | Zip a site folder into the backups directory (skips `node_modules`, `vendor`, `.git`, symlinks; caps at 50,000 files / 512 MiB) and restore it with a two-click confirm. Not scheduled; local only. |
 | Webhook inspector | Local `127.0.0.1` capture listener with start/stop and a port field; shows method, path, headers, body and size for the newest 200 requests. Chunked bodies are rejected, bodies are capped at 1 MB. |
 | Per-site `.env` manager | Read and write a site's `.env` from the UI with comments and line order preserved; rejects invalid names, multi-line values, symlinked files, and files over 256 KB, and writes through a temp file. |
 
@@ -44,7 +45,7 @@ process supervisor, and Caddyfile generation for sites.
 - Schema diff and Faker seeding.
 - Queue/scheduler monitor, dump viewer, Xdebug/SPX flame graphs.
 - SSL certificate viewer (waits for the local CA in Milestone 3).
-- Snapshots and scheduled backups (local, Google Drive, S3).
+- Scheduled and remote backups (Google Drive, S3); snapshots are manual and local only.
 - Uninstall cleaner (waits for DNS/certificate management).
 - Docker bridge, notifications, plugin manifest system, auto-update and changelog.
 

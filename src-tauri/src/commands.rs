@@ -3,8 +3,9 @@ use devpanel_core::{
     validate_git_url, AppInfo, AppSettings, CoreError, CreateSiteInput, Diagnostic,
     DiagnosticSeverity, EnvFile, EnvVariable, EnvironmentProfile, HttpHeader, HttpRequestInput,
     HttpResponseOutput, InstalledRuntime, IpcError, ListeningPort, LogEntry, OsKind,
-    ProfileImportSummary, ProxyRoute, RestartPolicy, ServiceRecord, ServiceStatus, SiteEnvFile,
-    SiteRecord, SystemHealth, ThemePreference, WebhookRequest, WebhookStatus, PROFILE_FILE_NAME,
+    create_site_zip, new_snapshot_id, restore_site_zip, ProfileImportSummary, ProxyRoute, RestartPolicy,
+    ServiceRecord, ServiceStatus, SiteEnvFile, SiteRecord, SiteSnapshot, SnapshotSummary,
+    SystemHealth, ThemePreference, WebhookRequest, WebhookStatus, PROFILE_FILE_NAME,
 };
 use devpanel_db::{default_connection_info, DbConnectionInfo, DbEngine};
 use devpanel_net::{generate_caddyfile, validate_proxy_route};
@@ -1075,6 +1076,137 @@ pub async fn delete_webhook_request(
 pub async fn clear_webhook_requests(state: State<'_, AppState>) -> Result<(), IpcError> {
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || db.clear_webhook_requests())
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)
+}
+
+/// Zip a site's folder into `<data>/backups/snapshots` and record it.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_site_snapshot(
+    state: State<'_, AppState>,
+    site_id: String,
+) -> Result<SiteSnapshot, IpcError> {
+    let db = state.db.clone();
+    let id = site_id.clone();
+    let site = tokio::task::spawn_blocking(move || db.get_site(&id))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)?;
+
+    let snapshots_dir = state.paths.backups_dir().join("snapshots");
+    tokio::fs::create_dir_all(&snapshots_dir)
+        .await
+        .map_err(|e| IpcError::new("IO_ERROR", e.to_string()))?;
+
+    let slug = {
+        let slug = slugify(&site.name);
+        if slug.is_empty() {
+            "site".to_string()
+        } else {
+            slug
+        }
+    };
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let mut zip_path = snapshots_dir.join(format!("{slug}-{stamp}.zip"));
+    if zip_path.exists() {
+        let id = new_snapshot_id();
+        let short = &id[..8];
+        zip_path = snapshots_dir.join(format!("{slug}-{stamp}-{short}.zip"));
+    }
+
+    let site_dir = std::path::PathBuf::from(&site.path);
+    let zip_for_task = zip_path.clone();
+    let summary = tokio::task::spawn_blocking(move || create_site_zip(&site_dir, &zip_for_task))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)?;
+
+    let snapshot = SiteSnapshot {
+        id: new_snapshot_id(),
+        site_id,
+        site_name: site.name,
+        path: zip_path.to_string_lossy().to_string(),
+        files: summary.files,
+        size_bytes: summary.bytes,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    let record = snapshot.clone();
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.save_site_snapshot(&record))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)?;
+    Ok(snapshot)
+}
+
+/// List saved site snapshots, newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_site_snapshots(
+    state: State<'_, AppState>,
+) -> Result<Vec<SiteSnapshot>, IpcError> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.list_site_snapshots())
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)
+}
+
+/// Delete a snapshot row and its zip file.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_site_snapshot(state: State<'_, AppState>, id: String) -> Result<(), IpcError> {
+    let db = state.db.clone();
+    let lookup = id.clone();
+    let snapshot = tokio::task::spawn_blocking(move || db.find_site_snapshot(&lookup))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)?;
+    let record = id.clone();
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.delete_site_snapshot(&record))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)?;
+    match tokio::fs::remove_file(&snapshot.path).await {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(IpcError::new("IO_ERROR", error.to_string())),
+    }
+    Ok(())
+}
+
+/// Extract a snapshot into its site's folder, overwriting changed files.
+#[tauri::command]
+#[specta::specta]
+pub async fn restore_site_snapshot(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<SnapshotSummary, IpcError> {
+    let db = state.db.clone();
+    let lookup = id.clone();
+    let snapshot = tokio::task::spawn_blocking(move || db.find_site_snapshot(&lookup))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)?;
+    let site_db = state.db.clone();
+    let site_id = snapshot.site_id.clone();
+    let site = tokio::task::spawn_blocking(move || site_db.get_site(&site_id))
+        .await
+        .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
+        .map_err(IpcError::from)?;
+
+    let zip_path = std::path::PathBuf::from(&snapshot.path);
+    if !zip_path.is_file() {
+        return Err(IpcError::new(
+            "SNAPSHOT_MISSING",
+            format!("{} no longer exists", zip_path.display()),
+        ));
+    }
+    let site_dir = std::path::PathBuf::from(&site.path);
+    tokio::task::spawn_blocking(move || restore_site_zip(&zip_path, &site_dir))
         .await
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
         .map_err(IpcError::from)

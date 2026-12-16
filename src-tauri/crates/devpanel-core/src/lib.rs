@@ -7,6 +7,7 @@ pub mod error;
 pub mod models;
 pub mod paths;
 pub mod profile;
+pub mod snapshot;
 pub mod webhook;
 
 pub use clone::{detect_document_root, slugify, validate_git_url};
@@ -19,6 +20,7 @@ pub use profile::{
     EnvironmentProfile, ProfileImportSummary, ProfileRoute, ProfileRuntime, ProfileSite,
     PROFILE_FILE_NAME,
 };
+pub use snapshot::{create_site_zip, new_snapshot_id, restore_site_zip, SnapshotSummary};
 pub use webhook::{
     parse_webhook_request, ParsedWebhook, WebhookParseError, WebhookParseOutcome, MAX_BODY_BYTES,
     MAX_HEADER_BYTES,

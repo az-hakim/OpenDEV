@@ -479,3 +479,22 @@ pub struct WebhookStatus {
     /// Full capture URL shown in the UI.
     pub url: String,
 }
+
+/// Metadata for a saved site folder snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct SiteSnapshot {
+    /// Unique snapshot id.
+    pub id: String,
+    /// Site the snapshot belongs to.
+    pub site_id: String,
+    /// Site name at capture time.
+    pub site_name: String,
+    /// Absolute path of the zip file.
+    pub path: String,
+    /// Number of files stored.
+    pub files: u64,
+    /// Uncompressed size in bytes.
+    pub size_bytes: u64,
+    /// ISO-8601 creation timestamp.
+    pub created_at: String,
+}

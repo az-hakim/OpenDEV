@@ -12,6 +12,7 @@ import { PortsPage } from "@/pages/PortsPage";
 import { ProxyPage } from "@/pages/ProxyPage";
 import { ServicesPage } from "@/pages/ServicesPage";
 import { SitesPage } from "@/pages/SitesPage";
+import { SnapshotsPage } from "@/pages/SnapshotsPage";
 import { SystemPage } from "@/pages/SystemPage";
 import { WebhooksPage } from "@/pages/WebhooksPage";
 
@@ -34,6 +35,7 @@ export function App() {
             <Route path="services" element={<ServicesPage />} />
             <Route path="sites" element={<SitesPage />} />
             <Route path="env" element={<EnvPage />} />
+            <Route path="snapshots" element={<SnapshotsPage />} />
             <Route path="proxy" element={<ProxyPage />} />
             <Route path="ports" element={<PortsPage />} />
             <Route path="databases" element={<DatabasesPage />} />

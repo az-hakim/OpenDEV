@@ -423,6 +423,50 @@ async clearWebhookRequests() : Promise<Result<null, IpcError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Zip a site's folder into `<data>/backups/snapshots` and record it.
+ */
+async createSiteSnapshot(siteId: string) : Promise<Result<SiteSnapshot, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_site_snapshot", { siteId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * List saved site snapshots, newest first.
+ */
+async listSiteSnapshots() : Promise<Result<SiteSnapshot[], IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_site_snapshots") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Delete a snapshot row and its zip file.
+ */
+async deleteSiteSnapshot(id: string) : Promise<Result<null, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_site_snapshot", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Extract a snapshot into its site's folder, overwriting changed files.
+ */
+async restoreSiteSnapshot(id: string) : Promise<Result<SnapshotSummary, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_site_snapshot", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -1143,6 +1187,50 @@ xdebug_enabled: boolean;
  * ISO-8601 creation timestamp.
  */
 created_at: string }
+/**
+ * Metadata for a saved site folder snapshot.
+ */
+export type SiteSnapshot = { 
+/**
+ * Unique snapshot id.
+ */
+id: string; 
+/**
+ * Site the snapshot belongs to.
+ */
+site_id: string; 
+/**
+ * Site name at capture time.
+ */
+site_name: string; 
+/**
+ * Absolute path of the zip file.
+ */
+path: string; 
+/**
+ * Number of files stored.
+ */
+files: number; 
+/**
+ * Uncompressed size in bytes.
+ */
+size_bytes: number; 
+/**
+ * ISO-8601 creation timestamp.
+ */
+created_at: string }
+/**
+ * What a snapshot contains.
+ */
+export type SnapshotSummary = { 
+/**
+ * Files written or restored.
+ */
+files: number; 
+/**
+ * Uncompressed bytes.
+ */
+bytes: number }
 /**
  * Live host telemetry and summary counts for the Overview dashboard.
  */
