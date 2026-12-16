@@ -56,10 +56,7 @@ pub fn create_site_zip(site_dir: &Path, zip_path: &Path) -> Result<SnapshotSumma
 fn write_site_zip(site_dir: &Path, file: File) -> Result<SnapshotSummary, CoreError> {
     let mut writer = ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let mut summary = SnapshotSummary {
-        files: 0,
-        bytes: 0,
-    };
+    let mut summary = SnapshotSummary { files: 0, bytes: 0 };
     let mut stack = vec![site_dir.to_path_buf()];
 
     while let Some(dir) = stack.pop() {
@@ -114,12 +111,8 @@ fn write_site_zip(site_dir: &Path, file: File) -> Result<SnapshotSummary, CoreEr
 pub fn restore_site_zip(zip_path: &Path, site_dir: &Path) -> Result<SnapshotSummary, CoreError> {
     std::fs::create_dir_all(site_dir)?;
     let file = File::open(zip_path)?;
-    let mut archive =
-        ZipArchive::new(file).map_err(|e| CoreError::Validation(e.to_string()))?;
-    let mut summary = SnapshotSummary {
-        files: 0,
-        bytes: 0,
-    };
+    let mut archive = ZipArchive::new(file).map_err(|e| CoreError::Validation(e.to_string()))?;
+    let mut summary = SnapshotSummary { files: 0, bytes: 0 };
 
     for index in 0..archive.len() {
         let mut entry = archive
@@ -155,7 +148,8 @@ mod tests {
         let source = tempfile::tempdir().expect("source");
         std::fs::create_dir_all(source.path().join("app")).expect("app dir");
         std::fs::write(source.path().join("index.php"), "<?php echo 'hi';").expect("write index");
-        std::fs::write(source.path().join("app/routes.php"), "<?php return [];").expect("write routes");
+        std::fs::write(source.path().join("app/routes.php"), "<?php return [];")
+            .expect("write routes");
         std::fs::create_dir_all(source.path().join("node_modules/pkg")).expect("node_modules");
         std::fs::write(source.path().join("node_modules/pkg/index.js"), "x").expect("write dep");
         std::fs::create_dir_all(source.path().join("vendor")).expect("vendor");
@@ -175,6 +169,5 @@ mod tests {
             "<?php return [];"
         );
         assert!(!restored.path().join("node_modules").exists());
-
     }
 }

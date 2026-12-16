@@ -697,7 +697,6 @@ impl AppDatabase {
         })
     }
 
-
     /// Persist snapshot metadata.
     pub fn save_site_snapshot(&self, snapshot: &SiteSnapshot) -> Result<(), CoreError> {
         self.with_conn(|conn| {
@@ -1236,10 +1235,7 @@ mod tests {
         db.save_site_snapshot(&snapshot).expect("save");
         let listed = db.list_site_snapshots().expect("list");
         assert_eq!(listed, vec![snapshot.clone()]);
-        assert_eq!(
-            db.find_site_snapshot("snap-1").expect("find").files,
-            12
-        );
+        assert_eq!(db.find_site_snapshot("snap-1").expect("find").files, 12);
         db.delete_site_snapshot("snap-1").expect("delete");
         assert!(db.list_site_snapshots().expect("list").is_empty());
         assert!(matches!(
