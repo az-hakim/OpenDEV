@@ -86,6 +86,7 @@
 | 🌐 | **Sites & Caddy** | Registers local `*.test` sites, manages per-site PHP/Node versions, and generates a localhost-only Caddyfile that reloads on changes. |
 | 🔀 | **Reverse proxy manager** | Routes any valid `*.test` domain to a localhost upstream with one rule. |
 | 📦 | **Runtime App Store** | Installs PHP 7.4–8.5, Node.js 16–26, and Caddy 2.11.9 from a manifest with SHA-256 verification before extraction. |
+| 🧰 | **Dev Tools** | A dedicated installer for Composer, pnpm, and Bun — verified downloads, progress bar, default version selection, and one-click uninstall. |
 | 🛠️ | **Port monitor** | Shows live TCP listeners with owning processes and lets you stop a conflicting process. |
 | 🧪 | **HTTP client** | Sends requests with custom method, headers, and body; shows status, timings, and a stream-capped response. |
 | 🪝 | **Webhook inspector** | Opens a local capture endpoint and shows the newest 200 requests with headers and bodies (1 MB cap). |
@@ -95,7 +96,7 @@
 | 🩺 | **Config doctor** | Runs read-only checks for document roots, `.test` DNS resolution, proxy upstreams, and installed runtimes. |
 | 🧳 | **Migration Assistant** | Discovers projects from Herd, XAMPP, Laragon, and WAMP; copies by default and never deletes the source. |
 
-> **Roadmap:** hosts editor, local DNS/TLS automation, LAN sharing, package managers, scaffolding, DB GUI, and more are tracked in [`docs/EXTRA_TOOLS.md`](docs/EXTRA_TOOLS.md).
+> **Roadmap:** hosts editor, local DNS/TLS automation, LAN sharing, Yarn, scaffolding, DB GUI, and more are tracked in [`docs/EXTRA_TOOLS.md`](docs/EXTRA_TOOLS.md).
 
 ---
 

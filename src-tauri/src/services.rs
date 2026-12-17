@@ -40,7 +40,12 @@ pub fn service_id_for_runtime(kind: RuntimeKind) -> Option<&'static str> {
         RuntimeKind::Postgres => Some("postgres"),
         RuntimeKind::Redis => Some("redis"),
         RuntimeKind::Mailpit => Some("mailpit"),
-        RuntimeKind::Php | RuntimeKind::Node | RuntimeKind::Cloudflared => None,
+        RuntimeKind::Php
+        | RuntimeKind::Node
+        | RuntimeKind::Cloudflared
+        | RuntimeKind::Composer
+        | RuntimeKind::Pnpm
+        | RuntimeKind::Bun => None,
     }
 }
 

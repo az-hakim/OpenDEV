@@ -167,6 +167,12 @@ pub enum RuntimeKind {
     Mailpit,
     /// Cloudflare tunnel binary.
     Cloudflared,
+    /// Composer PHP package manager.
+    Composer,
+    /// pnpm package manager.
+    Pnpm,
+    /// Bun JavaScript runtime and package manager.
+    Bun,
 }
 
 impl RuntimeKind {
@@ -182,6 +188,9 @@ impl RuntimeKind {
             Self::Redis => "redis",
             Self::Mailpit => "mailpit",
             Self::Cloudflared => "cloudflared",
+            Self::Composer => "composer",
+            Self::Pnpm => "pnpm",
+            Self::Bun => "bun",
         }
     }
 }

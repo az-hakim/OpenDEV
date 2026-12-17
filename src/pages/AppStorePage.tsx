@@ -20,16 +20,31 @@ const KIND_LABELS: Record<string, string> = {
   redis: "Redis",
   mailpit: "Mailpit",
   cloudflared: "cloudflared",
+  composer: "Composer",
+  pnpm: "pnpm",
+  bun: "Bun",
+};
+
+const DEV_TOOL_KINDS = new Set(["composer", "pnpm", "bun"]);
+
+const TOOL_HINTS: Record<string, string> = {
+  composer: "PHP dependency manager — run it with your installed PHP runtime.",
+  pnpm: "Fast, disk-efficient JavaScript package manager.",
+  bun: "All-in-one JavaScript runtime, bundler, and package manager.",
 };
 
 function megabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function AppStorePage() {
+export function AppStorePage({ devToolsOnly = false }: { devToolsOnly?: boolean }) {
   const available = useAvailableRuntimes();
   const installed = useInstalledRuntimes();
   const { installRuntime, uninstallRuntime, setDefaultRuntime } = useRuntimeActions();
+
+  const belongsHere = (kind: string) => DEV_TOOL_KINDS.has(kind) === devToolsOnly;
+  const availableItems = (available.data ?? []).filter((artifact) => belongsHere(artifact.kind));
+  const installedItems = (installed.data ?? []).filter((runtime) => belongsHere(runtime.kind));
 
   const [active, setActive] = useState<ManifestArtifact | null>(null);
   const [progress, setProgress] = useState<{ downloaded: number; total: number } | null>(null);
@@ -64,9 +79,7 @@ export function AppStorePage() {
   };
 
   const isInstalled = (artifact: ManifestArtifact) =>
-    (installed.data ?? []).some(
-      (rt) => rt.kind === artifact.kind && rt.version === artifact.version
-    );
+    installedItems.some((rt) => rt.kind === artifact.kind && rt.version === artifact.version);
 
   const percent =
     progress && progress.total > 0
@@ -77,10 +90,13 @@ export function AppStorePage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">App Store</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {devToolsOnly ? "Dev Tools" : "App Store"}
+          </h1>
           <p className="text-sm text-muted-foreground">
-            SHA-256 verified runtimes and servers installed strictly into OpenDEV&apos;s app data
-            directory.
+            {devToolsOnly
+              ? "Verified developer tools and package managers installed strictly into OpenDEV's app data directory."
+              : "SHA-256 verified runtimes and servers installed strictly into OpenDEV's app data directory."}
           </p>
         </div>
         <Badge variant="success">
@@ -105,7 +121,9 @@ export function AppStorePage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Available for this platform</CardTitle>
+          <CardTitle>
+            {devToolsOnly ? "Available dev tools" : "Available for this platform"}
+          </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
           {available.isLoading ? (
@@ -115,12 +133,14 @@ export function AppStorePage() {
               Failed to load manifest:{" "}
               {available.error instanceof Error ? available.error.message : "Unknown error"}
             </p>
-          ) : (available.data ?? []).length === 0 ? (
+          ) : availableItems.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              The manifest has no artifacts for this OS and architecture yet.
+              {devToolsOnly
+                ? "No dev tools are available for this OS and architecture yet."
+                : "The manifest has no artifacts for this OS and architecture yet."}
             </p>
           ) : (
-            (available.data ?? []).map((artifact) => {
+            availableItems.map((artifact) => {
               const installing =
                 active?.kind === artifact.kind && active.version === artifact.version;
               return (
@@ -154,6 +174,11 @@ export function AppStorePage() {
                       </Button>
                     )}
                   </div>
+                  {TOOL_HINTS[artifact.kind] ? (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {TOOL_HINTS[artifact.kind]}
+                    </p>
+                  ) : null}
                   {installing ? (
                     <div className="mt-2 space-y-1">
                       <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
@@ -178,22 +203,28 @@ export function AppStorePage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Installed Runtimes ({(installed.data ?? []).length})</CardTitle>
+          <CardTitle>
+            {devToolsOnly ? "Installed dev tools" : "Installed Runtimes"} ({installedItems.length})
+          </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
           {installed.isLoading ? (
-            <p className="text-sm text-muted-foreground">Checking installed runtimes...</p>
+            <p className="text-sm text-muted-foreground">
+              {devToolsOnly ? "Checking installed dev tools..." : "Checking installed runtimes..."}
+            </p>
           ) : installed.isError ? (
             <p className="text-sm text-destructive">
-              Failed to load runtimes:{" "}
+              Failed to load {devToolsOnly ? "dev tools" : "runtimes"}:{" "}
               {installed.error instanceof Error ? installed.error.message : "Unknown error"}
             </p>
-          ) : (installed.data ?? []).length === 0 ? (
+          ) : installedItems.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              Nothing installed yet. Pick a runtime above to download and verify it.
+              {devToolsOnly
+                ? "Nothing installed yet. Pick a dev tool above to download and verify it."
+                : "Nothing installed yet. Pick a runtime above to download and verify it."}
             </p>
           ) : (
-            (installed.data ?? []).map((runtime) => (
+            installedItems.map((runtime) => (
               <div
                 key={runtime.id}
                 className="flex flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"

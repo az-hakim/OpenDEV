@@ -366,11 +366,16 @@ where
 
 /// Extract an archive into `dest`, choosing the format from the download URL suffix.
 fn extract_archive(archive_path: &Path, url: &str, dest: &Path) -> Result<(), RuntimeError> {
-    let file = std::fs::File::open(archive_path)?;
     if url.ends_with(".zip") {
+        let file = std::fs::File::open(archive_path)?;
         extract_zip(file, dest)
     } else if url.ends_with(".tar.gz") || url.ends_with(".tgz") {
+        let file = std::fs::File::open(archive_path)?;
         extract_tar_gz(file, dest)
+    } else if url.ends_with(".phar") {
+        let name = url.rsplit('/').next().unwrap_or("tool.phar");
+        std::fs::copy(archive_path, dest.join(name))?;
+        Ok(())
     } else {
         Err(RuntimeError::UnsupportedArchive(url.to_string()))
     }
@@ -400,6 +405,14 @@ fn extract_zip(file: std::fs::File, dest: &Path) -> Result<(), RuntimeError> {
         }
         let mut out = std::fs::File::create(&out_path)?;
         std::io::copy(&mut entry, &mut out)?;
+        #[cfg(unix)]
+        if let Some(mode) = entry.unix_mode() {
+            use std::os::unix::fs::PermissionsExt;
+            let permissions = mode & 0o777;
+            if permissions != 0 {
+                std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(permissions))?;
+            }
+        }
     }
     Ok(())
 }
@@ -436,6 +449,9 @@ pub fn binary_path(kind: RuntimeKind, install_path: &Path) -> PathBuf {
         }
         RuntimeKind::Php => install_path.join(if cfg!(windows) { "php.exe" } else { "php" }),
         RuntimeKind::Caddy => install_path.join(if cfg!(windows) { "caddy.exe" } else { "caddy" }),
+        RuntimeKind::Composer => install_path.join("composer.phar"),
+        RuntimeKind::Pnpm => install_path.join(if cfg!(windows) { "pnpm.exe" } else { "pnpm" }),
+        RuntimeKind::Bun => install_path.join(if cfg!(windows) { "bun.exe" } else { "bun" }),
         _ => install_path.to_path_buf(),
     }
 }
@@ -493,14 +509,32 @@ mod tests {
     #[test]
     fn builtin_manifest_covers_php_and_node_on_every_target_os() {
         let manifest = RuntimeManifest::builtin().expect("embedded manifest parses");
-        for kind in [RuntimeKind::Php, RuntimeKind::Node, RuntimeKind::Caddy] {
+        for kind in [
+            RuntimeKind::Php,
+            RuntimeKind::Node,
+            RuntimeKind::Caddy,
+            RuntimeKind::Composer,
+            RuntimeKind::Pnpm,
+            RuntimeKind::Bun,
+        ] {
             for os in [OsKind::Windows, OsKind::MacOs, OsKind::Linux] {
                 assert!(
                     manifest
                         .artifacts
                         .iter()
-                        .any(|a| a.kind == kind && a.os == os),
-                    "missing {kind:?} artifact for {os:?}"
+                        .any(|a| a.kind == kind && a.os == os && a.arch == "x86_64"),
+                    "missing {kind:?} x86_64 artifact for {os:?}"
+                );
+            }
+        }
+        for kind in [RuntimeKind::Pnpm, RuntimeKind::Bun] {
+            for os in [OsKind::MacOs, OsKind::Linux] {
+                assert!(
+                    manifest
+                        .artifacts
+                        .iter()
+                        .any(|a| a.kind == kind && a.os == os && a.arch == "aarch64"),
+                    "missing {kind:?} aarch64 artifact for {os:?}"
                 );
             }
         }
@@ -529,6 +563,24 @@ mod tests {
                 .file_name()
                 .and_then(|n| n.to_str()),
             Some(if cfg!(windows) { "php.exe" } else { "php" })
+        );
+        assert_eq!(
+            binary_path(RuntimeKind::Pnpm, root)
+                .file_name()
+                .and_then(|n| n.to_str()),
+            Some(if cfg!(windows) { "pnpm.exe" } else { "pnpm" })
+        );
+        assert_eq!(
+            binary_path(RuntimeKind::Bun, root)
+                .file_name()
+                .and_then(|n| n.to_str()),
+            Some(if cfg!(windows) { "bun.exe" } else { "bun" })
+        );
+        assert_eq!(
+            binary_path(RuntimeKind::Composer, root)
+                .file_name()
+                .and_then(|n| n.to_str()),
+            Some("composer.phar")
         );
     }
 
@@ -568,6 +620,48 @@ mod tests {
             std::fs::read_to_string(binary).expect("read binary"),
             "#!/bin/sh\necho node\n"
         );
+    }
+
+    #[test]
+    fn installs_raw_phar_downloads() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let source = tmp.path().join("composer.phar");
+        std::fs::write(&source, b"phar-bytes").expect("write phar");
+        let dest = tmp.path().join("staging");
+        std::fs::create_dir_all(&dest).expect("staging");
+        extract_archive(&source, "https://example.test/2.11.4/composer.phar", &dest)
+            .expect("extract phar");
+        assert_eq!(
+            std::fs::read(dest.join("composer.phar")).expect("read phar"),
+            b"phar-bytes"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extracts_zip_preserving_executable_bits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let archive_path = tmp.path().join("tool.zip");
+        {
+            let file = std::fs::File::create(&archive_path).expect("create archive");
+            let mut writer = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+            writer.start_file("bun", options).expect("start file");
+            writer.write_all(b"#!/bin/sh\n").expect("write file");
+            writer.finish().expect("finish");
+        }
+        let dest = tmp.path().join("staging");
+        std::fs::create_dir_all(&dest).expect("staging");
+        let file = std::fs::File::open(&archive_path).expect("open archive");
+        extract_zip(file, &dest).expect("extract zip");
+        let mode = std::fs::metadata(dest.join("bun"))
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o755);
     }
 
     #[test]

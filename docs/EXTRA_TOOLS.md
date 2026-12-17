@@ -18,6 +18,7 @@ waits for the allow-listed helper in REQUIREMENTS.md §6.
 | `devpanel.json` profiles | Export sites, proxy routes, default runtimes, and settings; import recreates them, skips duplicates, and reports runtime pins that are not installed. |
 | One-click Git clone | Clone a repo into OpenDEV's projects folder, detect `public/`, and register the `.test` site. |
 | Caddy service (vertical slice) | Caddy 2.11.9 installs from the signed-hash manifest for Linux/macOS/Windows (x86_64 and aarch64), starts under the supervisor with the generated Caddyfile on 127.0.0.1:8080/8443, reloads on site/proxy changes, keeps Caddy's CA/data under OpenDEV's data directory, and auto-starts when enabled. Other seeded services stay `not_installed` until their manifest artifacts exist; stale running state is reconciled on launch. |
+| Dev tools installer | Dedicated **Dev Tools** view installs Composer 2.11.4, pnpm 12.29.0, and Bun 1.4.5 from the SHA-256 verified manifest into OpenDEV's app data directory (Windows, macOS, Linux; x86_64 and aarch64 where upstream artifacts exist). Composer installs as a `.phar` for use with the managed PHP runtime; pnpm and Bun install as standalone executables, and zip extraction preserves Unix executable bits. |
 | Site snapshots | Zip a site folder into the backups directory (skips `node_modules`, `vendor`, `.git`, symlinks; caps at 50,000 files / 512 MiB) and restore it with a two-click confirm; snapshots remember the project path so restore still works after a site is removed. Restore refuses files that would land through a symlink. Not scheduled; local only. |
 | Webhook inspector | Local `127.0.0.1` capture listener with start/stop and a port field; shows method, path, headers, body and size for the newest 200 requests. Chunked bodies are rejected, bodies are capped at 1 MB. |
 | Per-site `.env` manager | Read and write a site's `.env` from the UI with comments, `export` prefixes, and line order preserved; rejects invalid or duplicate names, multi-line values, symlinked files, and files over 256 KB, and writes through a unique temp file (0600 on Unix, original kept if replacement fails). |
@@ -31,7 +32,7 @@ process supervisor, and Caddyfile generation for sites.
 |---|---|
 | Hosts file editor | The marked-block helper exists; needs the elevated writer plus backup/restore UI. |
 | LAN sharing (QR) | Reverse proxy already binds 127.0.0.1; needs a bind-mode switch and QR rendering. |
-| Package manager versions (Composer, npm, pnpm, yarn) | Same verified-download pipeline as PHP/Node. |
+| Yarn versions | Composer, pnpm, and Bun are shipped; Yarn 4 is distributed via Corepack/npm and needs a verified standalone artifact first. |
 | Site scaffolding (Laravel, WordPress, Next.js) | Needs the package manager versions above. |
 | Embedded terminal | Needs a PTY crate and an explicit scope decision (it is arbitrary command execution). |
 | DB GUI | Read-only table browser + query runner over the existing SQLite/MySQL/Postgres connections. |

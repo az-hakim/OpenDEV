@@ -107,6 +107,9 @@ describe("OpenDEV App Shell", () => {
     fireEvent.click(screen.getByRole("link", { name: "Sites" }));
     expect(await screen.findByText("No sites configured yet")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("link", { name: "Dev Tools" }));
+    expect(await screen.findByText("Installed dev tools (0)")).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "Toggle color theme" }));
     expect(document.documentElement.classList.contains("dark")).toBe(false);
   });

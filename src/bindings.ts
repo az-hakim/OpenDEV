@@ -1006,7 +1006,19 @@ export type RuntimeKind =
 /**
  * Cloudflare tunnel binary.
  */
-"cloudflared"
+"cloudflared" | 
+/**
+ * Composer PHP package manager.
+ */
+"composer" | 
+/**
+ * pnpm package manager.
+ */
+"pnpm" | 
+/**
+ * Bun JavaScript runtime and package manager.
+ */
+"bun"
 /**
  * Managed service category.
  */

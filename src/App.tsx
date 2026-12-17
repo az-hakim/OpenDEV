@@ -42,6 +42,7 @@ export function App() {
             <Route path="mail" element={<MailPage />} />
             <Route path="logs" element={<LogsPage />} />
             <Route path="http" element={<HttpClientPage />} />
+            <Route path="dev-tools" element={<AppStorePage devToolsOnly />} />
             <Route path="app-store" element={<AppStorePage />} />
             <Route path="webhooks" element={<WebhooksPage />} />
             <Route path="system" element={<SystemPage />} />
