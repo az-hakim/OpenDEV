@@ -228,6 +228,7 @@ where
     let staging = staging_dir.clone();
     let dest = final_dir.clone();
     let backup = backup_dir.clone();
+    let kind = artifact.kind;
     let extraction = tokio::task::spawn_blocking(move || -> Result<(), RuntimeError> {
         if staging.exists() {
             std::fs::remove_dir_all(&staging)?;
@@ -243,7 +244,9 @@ where
         if had_previous {
             std::fs::rename(&dest, &backup)?;
         }
-        match flatten_single_root(&staging, &dest) {
+        let result =
+            flatten_single_root(&staging, &dest).and_then(|()| ensure_bunx_alias(kind, &dest));
+        match result {
             Ok(()) => {
                 if had_previous {
                     let _ = std::fs::remove_dir_all(&backup);
@@ -438,6 +441,28 @@ fn flatten_single_root(staging: &Path, dest: &Path) -> Result<(), RuntimeError> 
     }
 }
 
+/// Path of the `bunx` alias in an installed Bun runtime directory.
+#[must_use]
+pub fn bunx_path(install_path: &Path) -> PathBuf {
+    install_path.join(if cfg!(windows) { "bunx.exe" } else { "bunx" })
+}
+
+/// Add Bun's `bunx` command alias next to the installed `bun` binary.
+fn ensure_bunx_alias(kind: RuntimeKind, install_path: &Path) -> Result<(), RuntimeError> {
+    if kind != RuntimeKind::Bun {
+        return Ok(());
+    }
+    let bun = binary_path(RuntimeKind::Bun, install_path);
+    let bunx = bunx_path(install_path);
+    if bunx.exists() {
+        return Ok(());
+    }
+    if std::fs::hard_link(&bun, &bunx).is_err() {
+        std::fs::copy(&bun, &bunx)?;
+    }
+    Ok(())
+}
+
 /// Absolute path of the primary binary for an installed runtime directory.
 #[must_use]
 pub fn binary_path(kind: RuntimeKind, install_path: &Path) -> PathBuf {
@@ -601,6 +626,24 @@ mod tests {
             binary_path(RuntimeKind::Yarn, root),
             root.join("bin").join("yarn.js")
         );
+        assert_eq!(
+            bunx_path(root).file_name().and_then(|n| n.to_str()),
+            Some(if cfg!(windows) { "bunx.exe" } else { "bunx" })
+        );
+    }
+
+    #[test]
+    fn creates_bunx_alias_when_bun_is_installed() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let install = tmp.path().join("1.4.5");
+        std::fs::create_dir_all(&install).expect("install dir");
+        let bun = binary_path(RuntimeKind::Bun, &install);
+        std::fs::write(&bun, b"bun-binary").expect("write bun");
+
+        ensure_bunx_alias(RuntimeKind::Bun, &install).expect("create alias");
+
+        let bunx = bunx_path(&install);
+        assert_eq!(std::fs::read(&bunx).expect("read bunx"), b"bun-binary");
     }
 
     #[test]
