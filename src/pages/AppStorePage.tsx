@@ -23,14 +23,18 @@ const KIND_LABELS: Record<string, string> = {
   composer: "Composer",
   pnpm: "pnpm",
   bun: "Bun",
+  yarn: "Yarn",
+  deno: "Deno",
 };
 
-const DEV_TOOL_KINDS = new Set(["composer", "pnpm", "bun"]);
+const DEV_TOOL_KINDS = new Set(["composer", "pnpm", "bun", "yarn", "deno"]);
 
 const TOOL_HINTS: Record<string, string> = {
   composer: "PHP dependency manager — run it with your installed PHP runtime.",
   pnpm: "Fast, disk-efficient JavaScript package manager.",
   bun: "All-in-one JavaScript runtime, bundler, and package manager.",
+  yarn: "JavaScript package manager — run it with your installed Node.js runtime.",
+  deno: "Secure TypeScript/JavaScript runtime with a built-in package manager.",
 };
 
 function megabytes(bytes: number): string {

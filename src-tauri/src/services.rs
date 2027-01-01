@@ -45,7 +45,9 @@ pub fn service_id_for_runtime(kind: RuntimeKind) -> Option<&'static str> {
         | RuntimeKind::Cloudflared
         | RuntimeKind::Composer
         | RuntimeKind::Pnpm
-        | RuntimeKind::Bun => None,
+        | RuntimeKind::Bun
+        | RuntimeKind::Yarn
+        | RuntimeKind::Deno => None,
     }
 }
 
@@ -314,6 +316,8 @@ mod tests {
             Some("postgres")
         );
         assert_eq!(service_id_for_runtime(RuntimeKind::Node), None);
+        assert_eq!(service_id_for_runtime(RuntimeKind::Yarn), None);
+        assert_eq!(service_id_for_runtime(RuntimeKind::Deno), None);
     }
 
     #[test]

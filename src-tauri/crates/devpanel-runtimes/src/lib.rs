@@ -452,6 +452,8 @@ pub fn binary_path(kind: RuntimeKind, install_path: &Path) -> PathBuf {
         RuntimeKind::Composer => install_path.join("composer.phar"),
         RuntimeKind::Pnpm => install_path.join(if cfg!(windows) { "pnpm.exe" } else { "pnpm" }),
         RuntimeKind::Bun => install_path.join(if cfg!(windows) { "bun.exe" } else { "bun" }),
+        RuntimeKind::Yarn => install_path.join("bin").join("yarn.js"),
+        RuntimeKind::Deno => install_path.join(if cfg!(windows) { "deno.exe" } else { "deno" }),
         _ => install_path.to_path_buf(),
     }
 }
@@ -516,6 +518,8 @@ mod tests {
             RuntimeKind::Composer,
             RuntimeKind::Pnpm,
             RuntimeKind::Bun,
+            RuntimeKind::Yarn,
+            RuntimeKind::Deno,
         ] {
             for os in [OsKind::Windows, OsKind::MacOs, OsKind::Linux] {
                 assert!(
@@ -527,7 +531,12 @@ mod tests {
                 );
             }
         }
-        for kind in [RuntimeKind::Pnpm, RuntimeKind::Bun] {
+        for kind in [
+            RuntimeKind::Pnpm,
+            RuntimeKind::Bun,
+            RuntimeKind::Yarn,
+            RuntimeKind::Deno,
+        ] {
             for os in [OsKind::MacOs, OsKind::Linux] {
                 assert!(
                     manifest
@@ -581,6 +590,16 @@ mod tests {
                 .file_name()
                 .and_then(|n| n.to_str()),
             Some("composer.phar")
+        );
+        assert_eq!(
+            binary_path(RuntimeKind::Deno, root)
+                .file_name()
+                .and_then(|n| n.to_str()),
+            Some(if cfg!(windows) { "deno.exe" } else { "deno" })
+        );
+        assert_eq!(
+            binary_path(RuntimeKind::Yarn, root),
+            root.join("bin").join("yarn.js")
         );
     }
 

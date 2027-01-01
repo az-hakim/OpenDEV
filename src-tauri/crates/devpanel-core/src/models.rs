@@ -173,6 +173,10 @@ pub enum RuntimeKind {
     Pnpm,
     /// Bun JavaScript runtime and package manager.
     Bun,
+    /// Yarn package manager.
+    Yarn,
+    /// Deno runtime and package manager.
+    Deno,
 }
 
 impl RuntimeKind {
@@ -191,6 +195,8 @@ impl RuntimeKind {
             Self::Composer => "composer",
             Self::Pnpm => "pnpm",
             Self::Bun => "bun",
+            Self::Yarn => "yarn",
+            Self::Deno => "deno",
         }
     }
 }

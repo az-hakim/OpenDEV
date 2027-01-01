@@ -37,6 +37,15 @@ vi.mock("@/lib/ipc", () => ({
         sha256: "b".repeat(64),
         size_bytes: 28_000_000,
       },
+      {
+        kind: "deno",
+        version: "2.9.10",
+        os: "linux",
+        arch: "x86_64",
+        url: "https://example.test/deno.zip",
+        sha256: "c".repeat(64),
+        size_bytes: 43_000_000,
+      },
     ]),
     listInstalledRuntimes: vi.fn().mockResolvedValue([
       {
@@ -86,8 +95,15 @@ describe("AppStorePage", () => {
     );
 
     expect(await screen.findByText("pnpm")).toBeInTheDocument();
+    expect(
+      screen.getByText("Secure TypeScript/JavaScript runtime with a built-in package manager.")
+    ).toBeInTheDocument();
     expect(screen.queryByText("Caddy")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Install/i }));
-    await waitFor(() => expect(installRuntime).toHaveBeenCalledWith("pnpm", "12.29.0"));
+    const [firstInstall] = screen.getAllByRole("button", { name: /Install/i });
+    if (!firstInstall) throw new Error("expected an install button");
+    fireEvent.click(firstInstall);
+    await waitFor(() =>
+      expect(installRuntime).toHaveBeenCalledWith("pnpm", "12.29.0")
+    );
   });
 });

@@ -1018,7 +1018,15 @@ export type RuntimeKind =
 /**
  * Bun JavaScript runtime and package manager.
  */
-"bun"
+"bun" | 
+/**
+ * Yarn package manager.
+ */
+"yarn" | 
+/**
+ * Deno runtime and package manager.
+ */
+"deno"
 /**
  * Managed service category.
  */
