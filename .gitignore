@@ -10,6 +10,9 @@ src-tauri/target/
 src-tauri/gen/
 *.tsbuildinfo
 
+# Vercel local project metadata
+.vercel/
+
 # Tauri & bundle artifacts
 *.AppImage
 *.deb
