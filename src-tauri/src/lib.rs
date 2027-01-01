@@ -2,6 +2,7 @@
 
 mod commands;
 mod events;
+mod orm;
 mod services;
 mod state;
 mod tray;
@@ -63,6 +64,8 @@ fn build_specta() -> Builder<tauri::Wry> {
             commands::list_site_snapshots,
             commands::delete_site_snapshot,
             commands::restore_site_snapshot,
+            commands::list_site_orms,
+            commands::run_orm_action,
         ])
         .events(collect_events![
             ServiceStatusChangedEvent,

@@ -467,6 +467,28 @@ async restoreSiteSnapshot(id: string) : Promise<Result<SnapshotSummary, IpcError
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Detect supported ORMs in registered sites.
+ */
+async listSiteOrms() : Promise<Result<SiteOrm[], IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_site_orms") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Run an allow-listed action with a site's project-local ORM CLI.
+ */
+async runOrmAction(siteId: string, kind: OrmKind, action: string) : Promise<Result<OrmCommandOutput, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("run_orm_action", { siteId, kind, action }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -868,6 +890,82 @@ sha256: string;
  */
 size_bytes: number }
 /**
+ * Metadata for an allow-listed ORM CLI action shown in the UI.
+ */
+export type OrmAction = { 
+/**
+ * Stable action identifier validated by the backend.
+ */
+id: string; 
+/**
+ * Button label.
+ */
+label: string; 
+/**
+ * Short explanation of what the command does.
+ */
+description: string; 
+/**
+ * Whether the UI must require a two-click confirmation first.
+ */
+requires_confirmation: boolean }
+/**
+ * Result of running an allow-listed ORM CLI action.
+ */
+export type OrmCommandOutput = { 
+/**
+ * ORM whose CLI ran.
+ */
+kind: OrmKind; 
+/**
+ * Action identifier that ran.
+ */
+action: string; 
+/**
+ * Whether the command exited successfully.
+ */
+success: boolean; 
+/**
+ * Process exit code when available.
+ */
+exit_code: number | null; 
+/**
+ * Captured standard output (truncated).
+ */
+stdout: string; 
+/**
+ * Captured standard error (truncated).
+ */
+stderr: string }
+/**
+ * ORM frameworks detected through project manifests and config files.
+ */
+export type OrmKind = 
+/**
+ * Prisma ORM.
+ */
+"prisma" | 
+/**
+ * Drizzle ORM and drizzle-kit.
+ */
+"drizzle" | 
+/**
+ * TypeORM.
+ */
+"typeorm" | 
+/**
+ * Sequelize.
+ */
+"sequelize" | 
+/**
+ * MikroORM.
+ */
+"mikroorm" | 
+/**
+ * Knex query builder and migration CLI.
+ */
+"knex"
+/**
  * Supported operating systems.
  */
 export type OsKind = 
@@ -1163,6 +1261,42 @@ exists: boolean;
  * Variables in file order.
  */
 variables: EnvVariable[] }
+/**
+ * Detected ORM in a registered site.
+ */
+export type SiteOrm = { 
+/**
+ * Site identifier.
+ */
+site_id: string; 
+/**
+ * Site display name.
+ */
+site_name: string; 
+/**
+ * Absolute project folder path.
+ */
+site_path: string; 
+/**
+ * Detected ORM.
+ */
+kind: OrmKind; 
+/**
+ * Installed project-local CLI version, when present.
+ */
+cli_version: string | null; 
+/**
+ * Whether the project-local CLI package exists under `node_modules`.
+ */
+cli_installed: boolean; 
+/**
+ * Detected schema or config files relative to the project folder.
+ */
+config_files: string[]; 
+/**
+ * Allow-listed actions for this ORM.
+ */
+actions: OrmAction[] }
 /**
  * A local project site served by OpenDEV.
  */

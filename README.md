@@ -87,6 +87,7 @@
 | 🔀 | **Reverse proxy manager** | Routes any valid `*.test` domain to a localhost upstream with one rule. |
 | 📦 | **Runtime App Store** | Installs PHP 7.4–8.5, Node.js 16–26, and Caddy 2.11.9 from a manifest with SHA-256 verification before extraction. |
 | 🧰 | **Dev Tools** | A dedicated installer for Composer, pnpm, Bun (with `bunx`), Yarn, and Deno — verified downloads, progress bar, default version selection, and one-click uninstall. |
+| 🗄️ | **ORM Tools** | Detects Prisma, Drizzle, TypeORM, Sequelize, MikroORM, and Knex in registered sites; runs allow-listed Prisma and Drizzle actions with the managed Node.js runtime. |
 | 🛠️ | **Port monitor** | Shows live TCP listeners with owning processes and lets you stop a conflicting process. |
 | 🧪 | **HTTP client** | Sends requests with custom method, headers, and body; shows status, timings, and a stream-capped response. |
 | 🪝 | **Webhook inspector** | Opens a local capture endpoint and shows the newest 200 requests with headers and bodies (1 MB cap). |

@@ -4,6 +4,7 @@ import type {
   CreateSiteInput,
   EnvVariable,
   HttpRequestInput,
+  OrmKind,
   RuntimeKind,
   ThemePreference,
 } from "@/bindings";
@@ -193,6 +194,27 @@ export function useSaveSiteEnv() {
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: ["siteEnv", variables.siteId] });
     },
+  });
+}
+
+export function useSiteOrms() {
+  return useQuery({
+    queryKey: ["siteOrms"],
+    queryFn: () => ipc.listSiteOrms(),
+  });
+}
+
+export function useRunOrmAction() {
+  return useMutation({
+    mutationFn: ({
+      siteId,
+      kind,
+      action,
+    }: {
+      siteId: string;
+      kind: OrmKind;
+      action: string;
+    }) => ipc.runOrmAction(siteId, kind, action),
   });
 }
 

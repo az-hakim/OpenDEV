@@ -1338,3 +1338,24 @@ pub async fn restore_site_snapshot(
         .map_err(|e| IpcError::new("TASK_JOIN_ERROR", e.to_string()))?
         .map_err(IpcError::from)
 }
+
+/// Detect supported ORMs in registered sites.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_site_orms(
+    state: State<'_, AppState>,
+) -> Result<Vec<devpanel_core::SiteOrm>, IpcError> {
+    crate::orm::list_site_orms(state.inner()).await
+}
+
+/// Run an allow-listed action with a site's project-local ORM CLI.
+#[tauri::command]
+#[specta::specta]
+pub async fn run_orm_action(
+    state: State<'_, AppState>,
+    site_id: String,
+    kind: devpanel_core::OrmKind,
+    action: String,
+) -> Result<devpanel_core::OrmCommandOutput, IpcError> {
+    crate::orm::run_orm_action(state.inner(), site_id, kind, action).await
+}

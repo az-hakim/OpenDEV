@@ -22,6 +22,7 @@ waits for the allow-listed helper in REQUIREMENTS.md §6.
 | Site snapshots | Zip a site folder into the backups directory (skips `node_modules`, `vendor`, `.git`, symlinks; caps at 50,000 files / 512 MiB) and restore it with a two-click confirm; snapshots remember the project path so restore still works after a site is removed. Restore refuses files that would land through a symlink. Not scheduled; local only. |
 | Webhook inspector | Local `127.0.0.1` capture listener with start/stop and a port field; shows method, path, headers, body and size for the newest 200 requests. Chunked bodies are rejected, bodies are capped at 1 MB. |
 | Per-site `.env` manager | Read and write a site's `.env` from the UI with comments, `export` prefixes, and line order preserved; rejects invalid or duplicate names, multi-line values, symlinked files, and files over 256 KB, and writes through a unique temp file (0600 on Unix, original kept if replacement fails). |
+| ORM Tools | Detects Prisma, Drizzle, TypeORM, Sequelize, MikroORM, and Knex from each registered site's `package.json` and config files. Runs a fixed allow-list of project-local Prisma and Drizzle CLI actions with the managed Node.js runtime or `node` on PATH. Prisma picks version-appropriate commands (`validate`, `generate`, `migrate status`, `migrate deploy` for Prisma <=7; `contract emit`, `migration plan`, `migration status`, `db migrate` for Prisma 8+) and Drizzle offers `check`, `generate`, `migrate`, `push`; database-writing actions need confirmation and output is capped at 64 KiB. Standalone `node_modules` CLIs are resolved from each package's `bin` entry; no global install or unverified download. |
 
 Earlier milestones also shipped: SHA-256 verified PHP/Node installs (App Store), the
 process supervisor, and Caddyfile generation for sites.
@@ -43,7 +44,7 @@ process supervisor, and Caddyfile generation for sites.
 - Python, Go, and Ruby runtimes (verified manifest entries per OS first).
 - MongoDB, Meilisearch, Typesense, Elasticsearch, MinIO, RabbitMQ/NATS, Memcached
   (the supervisor is generic; each needs a verified artifact and health check).
-- Schema diff and Faker seeding.
+- ORM schema diff and Faker seeding.
 - Queue/scheduler monitor, dump viewer, Xdebug/SPX flame graphs.
 - SSL certificate viewer (waits for the local CA in Milestone 3).
 - Scheduled and remote backups (Google Drive, S3); snapshots are manual and local only.

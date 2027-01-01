@@ -14,12 +14,15 @@ import {
   type ListeningPort,
   type LogEntry,
   type ManifestArtifact,
+  type OrmCommandOutput,
+  type OrmKind,
   type ProfileImportSummary,
   type ProxyRoute,
   type Result,
   type RuntimeKind,
   type ServiceRecord,
   type SiteEnvFile,
+  type SiteOrm,
   type SiteRecord,
   type SiteSnapshot,
   type SnapshotSummary,
@@ -195,6 +198,18 @@ export const ipc = {
 
   async saveSiteEnv(siteId: string, variables: EnvVariable[]): Promise<SiteEnvFile> {
     return unwrap(await commands.saveSiteEnv(siteId, variables));
+  },
+
+  async listSiteOrms(): Promise<SiteOrm[]> {
+    return unwrap(await commands.listSiteOrms());
+  },
+
+  async runOrmAction(
+    siteId: string,
+    kind: OrmKind,
+    action: string
+  ): Promise<OrmCommandOutput> {
+    return unwrap(await commands.runOrmAction(siteId, kind, action));
   },
 
   async exportProfile(directory: string): Promise<string> {

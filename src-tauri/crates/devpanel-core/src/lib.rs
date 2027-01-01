@@ -5,6 +5,7 @@ pub mod db;
 pub mod env;
 pub mod error;
 pub mod models;
+pub mod orm;
 pub mod paths;
 pub mod profile;
 pub mod snapshot;
@@ -19,6 +20,9 @@ pub use env::{
 };
 pub use error::{CoreError, IpcError};
 pub use models::*;
+pub use orm::{
+    detect_site_orms, find_action, ActionSpec, OrmAction, OrmCommandOutput, OrmKind, SiteOrm,
+};
 pub use paths::AppPaths;
 pub use profile::{
     EnvironmentProfile, ProfileImportSummary, ProfileRoute, ProfileRuntime, ProfileSite,

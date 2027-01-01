@@ -97,7 +97,7 @@ fn caddy_config_path(state: &AppState) -> PathBuf {
 }
 
 /// Find the installed binary for `kind`, preferring the default version.
-async fn resolve_runtime_binary(
+pub(crate) async fn resolve_runtime_binary(
     state: &AppState,
     kind: RuntimeKind,
 ) -> Result<(PathBuf, String), IpcError> {

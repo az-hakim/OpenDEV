@@ -7,6 +7,7 @@ import { EnvPage } from "@/pages/EnvPage";
 import { HttpClientPage } from "@/pages/HttpClientPage";
 import { LogsPage } from "@/pages/LogsPage";
 import { MailPage } from "@/pages/MailPage";
+import { OrmToolsPage } from "@/pages/OrmToolsPage";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { PortsPage } from "@/pages/PortsPage";
 import { ProxyPage } from "@/pages/ProxyPage";
@@ -39,6 +40,7 @@ export function App() {
             <Route path="proxy" element={<ProxyPage />} />
             <Route path="ports" element={<PortsPage />} />
             <Route path="databases" element={<DatabasesPage />} />
+            <Route path="orms" element={<OrmToolsPage />} />
             <Route path="mail" element={<MailPage />} />
             <Route path="logs" element={<LogsPage />} />
             <Route path="http" element={<HttpClientPage />} />
