@@ -52,6 +52,39 @@ impl OrmKind {
     }
 }
 
+/// All supported ORM kinds in display order.
+pub const ALL_ORM_KINDS: [OrmKind; 6] = [
+    OrmKind::Prisma,
+    OrmKind::Drizzle,
+    OrmKind::TypeOrm,
+    OrmKind::Sequelize,
+    OrmKind::MikroOrm,
+    OrmKind::Knex,
+];
+
+/// Where a resolved ORM CLI script came from.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CliSource {
+    /// Installed in the site's own `node_modules`.
+    Project,
+    /// Installed in OpenDEV's managed global ORM prefix.
+    Global,
+}
+
+/// A globally installed ORM CLI managed under OpenDEV's data directory.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub struct GlobalOrmCli {
+    /// ORM CLI kind.
+    pub kind: OrmKind,
+    /// npm package name installed globally.
+    pub package: String,
+    /// Whether the package exists in the managed global prefix.
+    pub installed: bool,
+    /// Installed package version, when readable.
+    pub version: Option<String>,
+}
+
 /// Metadata for an allow-listed ORM CLI action shown in the UI.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
 pub struct OrmAction {
@@ -76,12 +109,18 @@ pub struct SiteOrm {
     pub site_path: String,
     /// Detected ORM.
     pub kind: OrmKind,
-    /// Installed project-local CLI version, when present.
+    /// Installed CLI version, from the project or global prefix.
     pub cli_version: Option<String>,
-    /// Whether the project-local CLI package exists under `node_modules`.
+    /// Whether a project-local or global CLI package is available.
     pub cli_installed: bool,
+    /// Whether the CLI was resolved from the project or global prefix.
+    pub cli_source: Option<CliSource>,
     /// Detected schema or config files relative to the project folder.
     pub config_files: Vec<String>,
+    /// Detected seed package script name (`db:seed` or `seed`), when present.
+    pub seed_script: Option<String>,
+    /// Whether the project has a seed script and a Faker dependency.
+    pub faker_seeding: bool,
     /// Allow-listed actions for this ORM.
     pub actions: Vec<OrmAction>,
 }
@@ -227,10 +266,83 @@ static PRISMA_ACTIONS: &[ActionSpec] = &[
         requires_confirmation: false,
     },
     ActionSpec {
+        id: "schema-diff",
+        label: "Schema diff (SQL)",
+        description: "Preview SQL that brings the database in line with the Prisma schema.",
+        args: &[
+            "migrate",
+            "diff",
+            "--from-config-datasource",
+            "--to-schema-datamodel",
+            "{prisma_schema}",
+            "--script",
+        ],
+        requires_confirmation: false,
+    },
+    ActionSpec {
         id: "migrate-deploy",
         label: "Apply migrations",
         description: "Apply pending Prisma migrations to the database.",
         args: &["migrate", "deploy"],
+        requires_confirmation: true,
+    },
+    ActionSpec {
+        id: "db-seed",
+        label: "Seed database",
+        description: "Run the Prisma seed command configured for this project.",
+        args: &["db", "seed"],
+        requires_confirmation: true,
+    },
+];
+
+static PRISMA7_ACTIONS: &[ActionSpec] = &[
+    ActionSpec {
+        id: "validate",
+        label: "Validate schema",
+        description: "Check the Prisma schema for errors.",
+        args: &["validate"],
+        requires_confirmation: false,
+    },
+    ActionSpec {
+        id: "generate",
+        label: "Generate client",
+        description: "Regenerate the Prisma client from the schema.",
+        args: &["generate"],
+        requires_confirmation: false,
+    },
+    ActionSpec {
+        id: "migrate-status",
+        label: "Migration status",
+        description: "Show pending and applied Prisma migrations.",
+        args: &["migrate", "status"],
+        requires_confirmation: false,
+    },
+    ActionSpec {
+        id: "schema-diff",
+        label: "Schema diff (SQL)",
+        description: "Preview SQL that brings the database in line with the Prisma schema.",
+        args: &[
+            "migrate",
+            "diff",
+            "--from-config-datasource",
+            "--to-schema",
+            "{prisma_schema}",
+            "--script",
+        ],
+        requires_confirmation: false,
+    },
+    ActionSpec {
+        id: "migrate-deploy",
+        label: "Apply migrations",
+        description: "Apply pending Prisma migrations to the database.",
+        args: &["migrate", "deploy"],
+        requires_confirmation: true,
+    },
+    ActionSpec {
+        id: "db-seed",
+        label: "Seed database",
+        description: "Run the Prisma seed command configured for this project.",
+        args: &["db", "seed"],
         requires_confirmation: true,
     },
 ];
@@ -258,6 +370,21 @@ static PRISMA8_ACTIONS: &[ActionSpec] = &[
         requires_confirmation: false,
     },
     ActionSpec {
+        id: "db-verify",
+        label: "Verify database",
+        description: "Check whether the database contract signature and schema match.",
+        args: &["db", "verify"],
+        requires_confirmation: false,
+    },
+    ActionSpec {
+        id: "schema-diff",
+        label: "Schema diff (dry run)",
+        description:
+            "Preview Prisma 8 operations that would bring the database in line with the contract.",
+        args: &["db", "update", "--dry-run"],
+        requires_confirmation: false,
+    },
+    ActionSpec {
         id: "db-migrate",
         label: "Apply migrations",
         description: "Apply planned Prisma migrations to the database.",
@@ -282,6 +409,13 @@ static DRIZZLE_ACTIONS: &[ActionSpec] = &[
         requires_confirmation: false,
     },
     ActionSpec {
+        id: "export",
+        label: "Schema SQL diff",
+        description: "Print SQL from an empty state to the current Drizzle schema.",
+        args: &["export"],
+        requires_confirmation: false,
+    },
+    ActionSpec {
         id: "migrate",
         label: "Apply migrations",
         description: "Apply pending Drizzle migrations to the database.",
@@ -297,20 +431,136 @@ static DRIZZLE_ACTIONS: &[ActionSpec] = &[
     },
 ];
 
+static TYPEORM_ACTIONS: &[ActionSpec] = &[
+    ActionSpec {
+        id: "schema-diff",
+        label: "Schema diff (SQL)",
+        description: "Show SQL TypeORM would run to synchronize entities with the database.",
+        args: &["schema:log", "-d", "{data_source}"],
+        requires_confirmation: false,
+    },
+    ActionSpec {
+        id: "migration-status",
+        label: "Migration status",
+        description: "Show which TypeORM migrations have been run.",
+        args: &["migration:show", "-d", "{data_source}"],
+        requires_confirmation: false,
+    },
+    ActionSpec {
+        id: "migration-run",
+        label: "Apply migrations",
+        description: "Run pending TypeORM migrations.",
+        args: &["migration:run", "-d", "{data_source}"],
+        requires_confirmation: true,
+    },
+];
+
+static SEQUELIZE_ACTIONS: &[ActionSpec] = &[
+    ActionSpec {
+        id: "migrate-status",
+        label: "Migration status",
+        description: "List Sequelize migrations and whether they have been run.",
+        args: &["db:migrate:status"],
+        requires_confirmation: false,
+    },
+    ActionSpec {
+        id: "migrate",
+        label: "Apply migrations",
+        description: "Run pending Sequelize migrations.",
+        args: &["db:migrate"],
+        requires_confirmation: true,
+    },
+    ActionSpec {
+        id: "seed-all",
+        label: "Run seeders",
+        description: "Run every Sequelize seeder.",
+        args: &["db:seed:all"],
+        requires_confirmation: true,
+    },
+];
+
+static MIKRO_ORM_ACTIONS: &[ActionSpec] = &[
+    ActionSpec {
+        id: "schema-diff",
+        label: "Schema diff (SQL)",
+        description: "Dump the SQL MikroORM would run to synchronize the schema.",
+        args: &["schema:update", "--dump"],
+        requires_confirmation: false,
+    },
+    ActionSpec {
+        id: "migration-pending",
+        label: "Pending migrations",
+        description: "List pending MikroORM migrations.",
+        args: &["migration:pending"],
+        requires_confirmation: false,
+    },
+    ActionSpec {
+        id: "migration-create",
+        label: "Create migration",
+        description: "Create a new migration from the current schema diff.",
+        args: &["migration:create"],
+        requires_confirmation: false,
+    },
+    ActionSpec {
+        id: "migration-up",
+        label: "Apply migrations",
+        description: "Run pending MikroORM migrations.",
+        args: &["migration:up"],
+        requires_confirmation: true,
+    },
+    ActionSpec {
+        id: "seeder-run",
+        label: "Run seeders",
+        description: "Seed the database using the configured MikroORM seeder class.",
+        args: &["seeder:run"],
+        requires_confirmation: true,
+    },
+];
+
+static KNEX_ACTIONS: &[ActionSpec] = &[
+    ActionSpec {
+        id: "migrate-status",
+        label: "Migration status",
+        description: "List Knex migrations and whether they have been run.",
+        args: &["migrate:status"],
+        requires_confirmation: false,
+    },
+    ActionSpec {
+        id: "migrate-latest",
+        label: "Apply migrations",
+        description: "Run all pending Knex migrations.",
+        args: &["migrate:latest"],
+        requires_confirmation: true,
+    },
+    ActionSpec {
+        id: "seed-run",
+        label: "Run seeders",
+        description: "Run Knex seed files.",
+        args: &["seed:run"],
+        requires_confirmation: true,
+    },
+];
+
+static RUN_SEED_ACTION: ActionSpec = ActionSpec {
+    id: "run-seed",
+    label: "Run seed script",
+    description: "Run the project's db:seed or seed npm script.",
+    args: &[],
+    requires_confirmation: true,
+};
+
 fn action_specs(kind: OrmKind, cli_version: Option<&str>) -> &'static [ActionSpec] {
     match kind {
-        OrmKind::Prisma => {
-            if cli_version
-                .and_then(version_major)
-                .is_some_and(|major| major >= 8)
-            {
-                PRISMA8_ACTIONS
-            } else {
-                PRISMA_ACTIONS
-            }
-        }
+        OrmKind::Prisma => match cli_version.and_then(version_major) {
+            Some(major) if major >= 8 => PRISMA8_ACTIONS,
+            Some(7) => PRISMA7_ACTIONS,
+            _ => PRISMA_ACTIONS,
+        },
         OrmKind::Drizzle => DRIZZLE_ACTIONS,
-        OrmKind::TypeOrm | OrmKind::Sequelize | OrmKind::MikroOrm | OrmKind::Knex => &[],
+        OrmKind::TypeOrm => TYPEORM_ACTIONS,
+        OrmKind::Sequelize => SEQUELIZE_ACTIONS,
+        OrmKind::MikroOrm => MIKRO_ORM_ACTIONS,
+        OrmKind::Knex => KNEX_ACTIONS,
     }
 }
 
@@ -330,6 +580,9 @@ pub fn find_action(
     cli_version: Option<&str>,
     action_id: &str,
 ) -> Option<&'static ActionSpec> {
+    if action_id == RUN_SEED_ACTION.id {
+        return Some(&RUN_SEED_ACTION);
+    }
     action_specs(kind, cli_version)
         .iter()
         .find(|spec| spec.id == action_id)
@@ -340,28 +593,125 @@ pub fn find_action(
 pub fn orm_actions(kind: OrmKind, cli_version: Option<&str>) -> Vec<OrmAction> {
     action_specs(kind, cli_version)
         .iter()
-        .map(|spec| OrmAction {
-            id: spec.id.to_string(),
-            label: spec.label.to_string(),
-            description: spec.description.to_string(),
-            requires_confirmation: spec.requires_confirmation,
+        .map(to_action)
+        .collect()
+}
+
+fn to_action(spec: &ActionSpec) -> OrmAction {
+    OrmAction {
+        id: spec.id.to_string(),
+        label: spec.label.to_string(),
+        description: spec.description.to_string(),
+        requires_confirmation: spec.requires_confirmation,
+    }
+}
+
+fn actions_for_site(
+    kind: OrmKind,
+    cli_version: Option<&str>,
+    site_path: &Path,
+    has_seed_script: bool,
+) -> Vec<OrmAction> {
+    let mut actions: Vec<OrmAction> = action_specs(kind, cli_version)
+        .iter()
+        .filter(|spec| {
+            if kind == OrmKind::TypeOrm && spec.args.contains(&"{data_source}") {
+                typeorm_data_source(site_path).is_some()
+            } else {
+                true
+            }
+        })
+        .map(to_action)
+        .collect();
+    if has_seed_script {
+        actions.push(to_action(&RUN_SEED_ACTION));
+    }
+    actions
+}
+
+/// Resolve fixed action arguments, replacing the small set of known placeholders.
+pub fn resolve_action_args(spec: &ActionSpec, site_path: &Path) -> Result<Vec<String>, String> {
+    spec.args
+        .iter()
+        .map(|arg| match *arg {
+            "{prisma_schema}" => Ok(prisma_schema_ref(site_path)),
+            "{data_source}" => typeorm_data_source(site_path)
+                .ok_or_else(|| "no TypeORM DataSource file was found in this project".to_string()),
+            other => Ok(other.to_string()),
         })
         .collect()
+}
+
+fn prisma_schema_ref(site_path: &Path) -> String {
+    if site_path.join("prisma").join("schema.prisma").is_file() {
+        return "prisma/schema.prisma".to_string();
+    }
+    if site_path.join("prisma").join("schema").is_dir() {
+        return "prisma/schema".to_string();
+    }
+    for candidate in definition(OrmKind::Prisma).config_files {
+        if candidate.ends_with(".prisma") && site_path.join(candidate).is_file() {
+            return (*candidate).to_string();
+        }
+    }
+    "prisma/schema.prisma".to_string()
+}
+
+fn typeorm_data_source(site_path: &Path) -> Option<String> {
+    [
+        "src/data-source.ts",
+        "src/data-source.js",
+        "data-source.ts",
+        "data-source.js",
+        "dist/data-source.js",
+    ]
+    .into_iter()
+    .find(|candidate| site_path.join(candidate).is_file())
+    .map(ToString::to_string)
+}
+
+/// Detect the project's seed package script, preferring `db:seed`.
+#[must_use]
+pub fn seed_script(site_path: &Path) -> Option<String> {
+    let manifest_path = site_path.join("package.json");
+    let metadata = std::fs::metadata(&manifest_path).ok()?;
+    if !metadata.is_file() || metadata.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let raw = std::fs::read_to_string(manifest_path).ok()?;
+    let manifest: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let scripts = manifest.get("scripts")?.as_object()?;
+    ["db:seed", "seed"].into_iter().find_map(|name| {
+        scripts
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .filter(|command| !command.trim().is_empty())
+            .map(|_| name.to_string())
+    })
+}
+
+fn faker_installed(site_path: &Path) -> bool {
+    let packages = declared_packages(site_path);
+    packages.contains("@faker-js/faker") || packages.contains("faker")
 }
 
 /// Detect all supported ORMs in a project folder.
 #[must_use]
 pub fn detect_site_orms(site_id: &str, site_name: &str, site_path: &Path) -> Vec<SiteOrm> {
+    detect_site_orms_with_global(site_id, site_name, site_path, None)
+}
+
+/// Detect supported ORMs, falling back to OpenDEV's managed global ORM prefix.
+#[must_use]
+pub fn detect_site_orms_with_global(
+    site_id: &str,
+    site_name: &str,
+    site_path: &Path,
+    global_prefix: Option<&Path>,
+) -> Vec<SiteOrm> {
     let packages = declared_packages(site_path);
     let mut found = Vec::new();
-    for kind in [
-        OrmKind::Prisma,
-        OrmKind::Drizzle,
-        OrmKind::TypeOrm,
-        OrmKind::Sequelize,
-        OrmKind::MikroOrm,
-        OrmKind::Knex,
-    ] {
+    for kind in ALL_ORM_KINDS {
         let def = definition(kind);
         let config_files = config_files(site_path, kind);
         let declared = def
@@ -371,29 +721,73 @@ pub fn detect_site_orms(site_id: &str, site_name: &str, site_path: &Path) -> Vec
         if !declared && config_files.is_empty() {
             continue;
         }
-        let cli_version = cli_version(site_path, kind);
+        let seed = seed_script(site_path);
+        let mut cli_version = cli_version(site_path, kind);
+        let mut cli_source = None;
+        let mut cli_installed = false;
+        if resolve_cli_script(site_path, kind).is_ok() {
+            cli_installed = true;
+            cli_source = Some(CliSource::Project);
+        } else if let Some(prefix) = global_prefix {
+            if resolve_global_cli_script(prefix, kind).is_ok() {
+                cli_installed = true;
+                cli_source = Some(CliSource::Global);
+                cli_version = global_cli_version(prefix, kind);
+            }
+        }
+        let faker_seeding = seed.is_some() && faker_installed(site_path);
         found.push(SiteOrm {
             site_id: site_id.to_string(),
             site_name: site_name.to_string(),
             site_path: site_path.to_string_lossy().to_string(),
             kind,
-            cli_installed: resolve_cli_script(site_path, kind).is_ok(),
+            cli_installed,
             cli_version: cli_version.clone(),
+            cli_source,
             config_files,
-            actions: orm_actions(kind, cli_version.as_deref()),
+            seed_script: seed.clone(),
+            faker_seeding,
+            actions: actions_for_site(kind, cli_version.as_deref(), site_path, seed.is_some()),
         });
     }
     found
 }
 
+/// npm package name for an ORM CLI.
+#[must_use]
+pub fn package_name(kind: OrmKind) -> &'static str {
+    definition(kind).package
+}
+
+/// Directory where a globally installed ORM package lives under OpenDEV's prefix.
+#[must_use]
+pub fn global_package_dir(global_prefix: &Path, kind: OrmKind) -> PathBuf {
+    let modules = if cfg!(windows) {
+        global_prefix.join("node_modules")
+    } else {
+        global_prefix.join("lib").join("node_modules")
+    };
+    modules.join(definition(kind).package)
+}
+
 /// Read the installed project-local CLI package version, when present.
 #[must_use]
 pub fn cli_version(site_path: &Path, kind: OrmKind) -> Option<String> {
-    let manifest_path = site_path
-        .join("node_modules")
-        .join(definition(kind).package)
-        .join("package.json");
-    let raw = std::fs::read_to_string(manifest_path).ok()?;
+    package_version(
+        &site_path
+            .join("node_modules")
+            .join(definition(kind).package),
+    )
+}
+
+/// Read the managed global CLI package version, when present.
+#[must_use]
+pub fn global_cli_version(global_prefix: &Path, kind: OrmKind) -> Option<String> {
+    package_version(&global_package_dir(global_prefix, kind))
+}
+
+fn package_version(package_dir: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(package_dir.join("package.json")).ok()?;
     let manifest: serde_json::Value = serde_json::from_str(&raw).ok()?;
     manifest
         .get("version")
@@ -401,23 +795,74 @@ pub fn cli_version(site_path: &Path, kind: OrmKind) -> Option<String> {
         .map(ToString::to_string)
 }
 
+/// List globally installed ORM CLIs in the managed prefix.
+#[must_use]
+pub fn global_orms(global_prefix: &Path) -> Vec<GlobalOrmCli> {
+    ALL_ORM_KINDS
+        .into_iter()
+        .map(|kind| {
+            let package_dir = global_package_dir(global_prefix, kind);
+            let installed = package_dir.join("package.json").is_file();
+            GlobalOrmCli {
+                kind,
+                package: package_name(kind).to_string(),
+                installed,
+                version: if installed {
+                    package_version(&package_dir)
+                } else {
+                    None
+                },
+            }
+        })
+        .collect()
+}
+
 /// Resolve the project-local CLI script for an ORM from its `package.json` bin entry.
 pub fn resolve_cli_script(site_path: &Path, kind: OrmKind) -> Result<PathBuf, String> {
     let def = definition(kind);
     let package_dir = site_path.join("node_modules").join(def.package);
+    resolve_package_cli(&package_dir, def.package, def.bin_key).map_err(|error| {
+        if package_dir.join("package.json").is_file() {
+            error
+        } else {
+            format!(
+                "{} is not installed in this project's node_modules; run your package manager's install first",
+                def.package
+            )
+        }
+    })
+}
+
+/// Resolve the managed global CLI script for an ORM from the app-data prefix.
+pub fn resolve_global_cli_script(global_prefix: &Path, kind: OrmKind) -> Result<PathBuf, String> {
+    let def = definition(kind);
+    let package_dir = global_package_dir(global_prefix, kind);
+    resolve_package_cli(&package_dir, def.package, def.bin_key).map_err(|error| {
+        if package_dir.join("package.json").is_file() {
+            error
+        } else {
+            format!(
+                "{} is not installed in OpenDEV's global ORM tools",
+                def.package
+            )
+        }
+    })
+}
+
+fn resolve_package_cli(
+    package_dir: &Path,
+    package: &str,
+    bin_key: &str,
+) -> Result<PathBuf, String> {
     let manifest_path = package_dir.join("package.json");
-    let raw = std::fs::read_to_string(&manifest_path).map_err(|_| {
-        format!(
-            "{} is not installed in this project's node_modules; run your package manager's install first",
-            def.package
-        )
-    })?;
+    let raw = std::fs::read_to_string(&manifest_path)
+        .map_err(|_| format!("{package} is not installed"))?;
     let manifest: serde_json::Value = serde_json::from_str(&raw)
-        .map_err(|error| format!("invalid {} package.json: {error}", def.package))?;
+        .map_err(|error| format!("invalid {package} package.json: {error}"))?;
     let relative_raw = match manifest.get("bin") {
         Some(serde_json::Value::String(path)) => Some(path.as_str()),
         Some(serde_json::Value::Object(entries)) => entries
-            .get(def.bin_key)
+            .get(bin_key)
             .and_then(serde_json::Value::as_str)
             .or_else(|| {
                 if entries.len() == 1 {
@@ -428,12 +873,7 @@ pub fn resolve_cli_script(site_path: &Path, kind: OrmKind) -> Result<PathBuf, St
             }),
         _ => None,
     }
-    .ok_or_else(|| {
-        format!(
-            "{} does not declare a {} CLI binary",
-            def.package, def.bin_key
-        )
-    })?;
+    .ok_or_else(|| format!("{package} does not declare a {bin_key} CLI binary"))?;
 
     let relative = Path::new(relative_raw);
     if relative.is_absolute()
@@ -444,20 +884,17 @@ pub fn resolve_cli_script(site_path: &Path, kind: OrmKind) -> Result<PathBuf, St
             )
         })
     {
-        return Err(format!(
-            "{} CLI path escapes its package directory",
-            def.package
-        ));
+        return Err(format!("{package} CLI path escapes its package directory"));
     }
     let script = package_dir.join(relative);
     let canonical_package = package_dir
         .canonicalize()
-        .map_err(|error| format!("cannot resolve {} package directory: {error}", def.package))?;
+        .map_err(|error| format!("cannot resolve {package} package directory: {error}"))?;
     let canonical_script = script
         .canonicalize()
-        .map_err(|error| format!("cannot resolve {} CLI script: {error}", def.package))?;
+        .map_err(|error| format!("cannot resolve {package} CLI script: {error}"))?;
     if !canonical_script.starts_with(&canonical_package) || !canonical_script.is_file() {
-        return Err(format!("{} CLI script is outside its package", def.package));
+        return Err(format!("{package} CLI script is outside its package"));
     }
     Ok(canonical_script)
 }
@@ -552,6 +989,12 @@ mod tests {
             .config_files
             .contains(&"prisma/schema.prisma".to_string()));
         assert!(prisma.actions.iter().any(|action| action.id == "generate"));
+        assert!(prisma
+            .actions
+            .iter()
+            .any(|action| action.id == "schema-diff"));
+        assert!(prisma.cli_source.is_none());
+        assert!(prisma.seed_script.is_none());
         let drizzle = &found[1];
         assert!(drizzle
             .config_files
@@ -598,7 +1041,12 @@ mod tests {
                 .expect("push action")
                 .requires_confirmation
         );
+        assert!(find_action(OrmKind::TypeOrm, None, "migration-run").is_some());
         assert!(find_action(OrmKind::TypeOrm, None, "migration:run").is_none());
+        assert!(find_action(OrmKind::Sequelize, None, "seed-all").is_some());
+        assert!(find_action(OrmKind::MikroOrm, None, "schema-diff").is_some());
+        assert!(find_action(OrmKind::Knex, None, "seed-run").is_some());
+        assert!(find_action(OrmKind::Knex, None, "run-seed").is_some());
     }
 
     #[test]
@@ -627,5 +1075,138 @@ mod tests {
             .actions
             .iter()
             .any(|action| action.id == "validate"));
+    }
+
+    #[test]
+    fn prisma_7_uses_new_schema_diff_flag_and_prisma_6_uses_legacy_flag() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write(
+            &tmp.path().join("prisma/schema.prisma"),
+            "datasource db {}\n",
+        );
+        write(
+            &tmp.path().join("package.json"),
+            r#"{"devDependencies":{"prisma":"^7.10.1"}}"#,
+        );
+        let package = tmp.path().join("node_modules/prisma");
+        write(
+            &package.join("package.json"),
+            r#"{"name":"prisma","version":"7.10.1","bin":{"prisma":"./dist/prisma.js"}}"#,
+        );
+        write(&package.join("dist/prisma.js"), "console.log('ok');\n");
+
+        let found = detect_site_orms("site-1", "App", tmp.path());
+        let spec = find_action(
+            OrmKind::Prisma,
+            found[0].cli_version.as_deref(),
+            "schema-diff",
+        )
+        .expect("schema diff");
+        let args = resolve_action_args(spec, tmp.path()).expect("resolve args");
+        assert!(args.contains(&"--to-schema".to_string()));
+        assert!(args.contains(&"prisma/schema.prisma".to_string()));
+        assert!(!args.contains(&"--to-schema-datamodel".to_string()));
+
+        let legacy = find_action(OrmKind::Prisma, Some("6.19.0"), "schema-diff")
+            .expect("legacy schema diff");
+        let legacy_args = resolve_action_args(legacy, tmp.path()).expect("legacy args");
+        assert!(legacy_args.contains(&"--to-schema-datamodel".to_string()));
+
+        let modern = find_action(OrmKind::Prisma, Some("8.0.2"), "schema-diff")
+            .expect("prisma 8 schema diff");
+        assert_eq!(modern.args, &["db", "update", "--dry-run"]);
+    }
+
+    #[test]
+    fn resolves_typeorm_data_source_placeholder() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write(
+            &tmp.path().join("package.json"),
+            r#"{"dependencies":{"typeorm":"^0.3.27"}}"#,
+        );
+        let without_source = detect_site_orms("site-1", "App", tmp.path());
+        assert_eq!(without_source.len(), 1);
+        assert!(without_source[0].actions.is_empty());
+
+        write(
+            &tmp.path().join("src/data-source.ts"),
+            "export default {};\n",
+        );
+        let found = detect_site_orms("site-1", "App", tmp.path());
+        assert!(found[0]
+            .actions
+            .iter()
+            .any(|action| action.id == "schema-diff"));
+        let spec = find_action(OrmKind::TypeOrm, None, "schema-diff").expect("schema diff");
+        let args = resolve_action_args(spec, tmp.path()).expect("args");
+        assert!(args.contains(&"src/data-source.ts".to_string()));
+    }
+
+    #[test]
+    fn detects_seed_script_and_faker_dependency() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write(
+            &tmp.path().join("package.json"),
+            r#"{"scripts":{"db:seed":"node seed.mjs"},"dependencies":{"drizzle-orm":"^0.45.4"},"devDependencies":{"drizzle-kit":"^0.31.11","@faker-js/faker":"^10.1.0"}}"#,
+        );
+        write(
+            &tmp.path().join("drizzle.config.ts"),
+            "export default {};\n",
+        );
+        let found = detect_site_orms("site-1", "Shop", tmp.path());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].seed_script.as_deref(), Some("db:seed"));
+        assert!(found[0].faker_seeding);
+        assert!(found[0]
+            .actions
+            .iter()
+            .any(|action| action.id == "run-seed" && action.requires_confirmation));
+        assert_eq!(seed_script(tmp.path()).as_deref(), Some("db:seed"));
+    }
+
+    #[test]
+    fn uses_global_cli_when_project_local_cli_is_missing() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let prefix = tempfile::tempdir().expect("prefix");
+        write(
+            &tmp.path().join("package.json"),
+            r#"{"devDependencies":{"prisma":"^7.10.1"}}"#,
+        );
+        write(
+            &tmp.path().join("prisma/schema.prisma"),
+            "datasource db {}\n",
+        );
+        let package = global_package_dir(prefix.path(), OrmKind::Prisma);
+        write(
+            &package.join("package.json"),
+            r#"{"name":"prisma","version":"7.10.1","bin":{"prisma":"./dist/prisma.js"}}"#,
+        );
+        write(&package.join("dist/prisma.js"), "console.log('ok');\n");
+
+        let found = detect_site_orms_with_global("site-1", "App", tmp.path(), Some(prefix.path()));
+        assert_eq!(found.len(), 1);
+        assert!(found[0].cli_installed);
+        assert_eq!(found[0].cli_source, Some(CliSource::Global));
+        assert_eq!(found[0].cli_version.as_deref(), Some("7.10.1"));
+        assert!(found[0]
+            .actions
+            .iter()
+            .any(|action| action.id == "schema-diff"));
+
+        let globals = global_orms(prefix.path());
+        assert_eq!(globals.len(), 6);
+        let prisma = globals
+            .iter()
+            .find(|entry| entry.kind == OrmKind::Prisma)
+            .expect("prisma global");
+        assert!(prisma.installed);
+        assert_eq!(prisma.version.as_deref(), Some("7.10.1"));
+        assert!(
+            !globals
+                .iter()
+                .find(|entry| entry.kind == OrmKind::Knex)
+                .expect("knex global")
+                .installed
+        );
     }
 }

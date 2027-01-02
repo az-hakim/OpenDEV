@@ -47,6 +47,7 @@ impl AppPaths {
             &self.sites_dir(),
             &self.projects_dir(),
             &self.backups_dir(),
+            &self.orms_dir(),
         ] {
             std::fs::create_dir_all(dir)?;
         }
@@ -95,6 +96,24 @@ impl AppPaths {
         self.data_dir.join("backups")
     }
 
+    /// Directory for managed global ORM CLI installs and their npm cache.
+    #[must_use]
+    pub fn orms_dir(&self) -> PathBuf {
+        self.data_dir.join("orms")
+    }
+
+    /// npm prefix for globally installed ORM CLIs.
+    #[must_use]
+    pub fn global_orms_dir(&self) -> PathBuf {
+        self.orms_dir().join("global")
+    }
+
+    /// npm cache kept inside OpenDEV's ORM tooling directory.
+    #[must_use]
+    pub fn orm_npm_cache_dir(&self) -> PathBuf {
+        self.orms_dir().join("npm-cache")
+    }
+
     /// Directory where cloned Git projects are checked out.
     #[must_use]
     pub fn projects_dir(&self) -> PathBuf {
@@ -126,6 +145,7 @@ mod tests {
         assert!(paths.sites_dir().exists());
         assert!(paths.projects_dir().exists());
         assert!(paths.backups_dir().exists());
+        assert!(paths.orms_dir().exists());
         assert_eq!(
             paths.db_path(),
             tmp.path().join("data").join("opendev.sqlite")

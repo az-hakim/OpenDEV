@@ -3,13 +3,29 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { OrmToolsPage } from "./OrmToolsPage";
 
-const { runOrmAction } = vi.hoisted(() => ({
+const { runOrmAction, installGlobalOrm, uninstallGlobalOrm } = vi.hoisted(() => ({
   runOrmAction: vi.fn().mockResolvedValue({
     kind: "prisma",
     action: "generate",
     success: true,
     exit_code: 0,
     stdout: "Generated Prisma Client",
+    stderr: "",
+  }),
+  installGlobalOrm: vi.fn().mockResolvedValue({
+    kind: "knex",
+    action: "install",
+    success: true,
+    exit_code: 0,
+    stdout: "added 23 packages",
+    stderr: "",
+  }),
+  uninstallGlobalOrm: vi.fn().mockResolvedValue({
+    kind: "prisma",
+    action: "uninstall",
+    success: true,
+    exit_code: 0,
+    stdout: "removed 1 package",
     stderr: "",
   }),
 }));
@@ -24,7 +40,10 @@ vi.mock("@/lib/ipc", () => ({
         kind: "prisma",
         cli_version: "8.0.2",
         cli_installed: true,
+        cli_source: "project",
         config_files: ["prisma/schema.prisma"],
+        seed_script: null,
+        faker_seeding: false,
         actions: [
           {
             id: "generate",
@@ -47,7 +66,10 @@ vi.mock("@/lib/ipc", () => ({
         kind: "drizzle",
         cli_version: "0.31.11",
         cli_installed: false,
+        cli_source: null,
         config_files: ["drizzle.config.ts"],
+        seed_script: "db:seed",
+        faker_seeding: true,
         actions: [
           {
             id: "generate",
@@ -55,10 +77,32 @@ vi.mock("@/lib/ipc", () => ({
             description: "Generate SQL migrations from the Drizzle schema.",
             requires_confirmation: false,
           },
+          {
+            id: "run-seed",
+            label: "Run seed script",
+            description: "Run the project's db:seed or seed npm script.",
+            requires_confirmation: true,
+          },
         ],
       },
     ]),
     runOrmAction,
+    listGlobalOrms: vi.fn().mockResolvedValue([
+      {
+        kind: "prisma",
+        package: "prisma",
+        installed: true,
+        version: "7.10.1",
+      },
+      {
+        kind: "knex",
+        package: "knex",
+        installed: false,
+        version: null,
+      },
+    ]),
+    installGlobalOrm,
+    uninstallGlobalOrm,
   },
 }));
 
@@ -92,12 +136,27 @@ describe("OrmToolsPage", () => {
     );
   });
 
-  it("disables actions when the project-local CLI is missing", async () => {
+  it("disables CLI actions when the project-local CLI is missing but still allows seed scripts", async () => {
     renderPage();
 
     expect(
       await screen.findByRole("button", { name: "Generate migration for Legacy" })
     ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run seed script for Legacy" })).toBeEnabled();
     expect(screen.getByText("CLI missing")).toBeInTheDocument();
+    expect(screen.getByText("Faker seed")).toBeInTheDocument();
+  });
+
+  it("installs global ORM CLIs and requires confirmation before uninstalling", async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Install global Knex" }));
+    await waitFor(() => expect(installGlobalOrm).toHaveBeenCalledWith("knex"));
+    expect(await screen.findByText("added 23 packages")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Uninstall global Prisma" }));
+    expect(uninstallGlobalOrm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm uninstall global Prisma" }));
+    await waitFor(() => expect(uninstallGlobalOrm).toHaveBeenCalledWith("prisma"));
   });
 });

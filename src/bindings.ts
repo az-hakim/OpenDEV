@@ -489,6 +489,39 @@ async runOrmAction(siteId: string, kind: OrmKind, action: string) : Promise<Resu
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * List ORM CLIs installed in OpenDEV's managed global npm prefix.
+ */
+async listGlobalOrms() : Promise<Result<GlobalOrmCli[], IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_global_orms") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Install the latest version of an allow-listed ORM CLI globally under OpenDEV.
+ */
+async installGlobalOrm(kind: OrmKind) : Promise<Result<OrmCommandOutput, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("install_global_orm", { kind }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Uninstall an ORM CLI from OpenDEV's managed global npm prefix.
+ */
+async uninstallGlobalOrm(kind: OrmKind) : Promise<Result<OrmCommandOutput, IpcError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("uninstall_global_orm", { kind }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -565,6 +598,18 @@ launch_at_login: boolean;
  * Start services marked `auto_start` when OpenDEV opens.
  */
 auto_start_services: boolean }
+/**
+ * Where a resolved ORM CLI script came from.
+ */
+export type CliSource = 
+/**
+ * Installed in the site's own `node_modules`.
+ */
+"project" | 
+/**
+ * Installed in OpenDEV's managed global ORM prefix.
+ */
+"global"
 /**
  * Request payload for registering a new site.
  */
@@ -685,6 +730,26 @@ key: string;
  * Unquoted value.
  */
 value: string }
+/**
+ * A globally installed ORM CLI managed under OpenDEV's data directory.
+ */
+export type GlobalOrmCli = { 
+/**
+ * ORM CLI kind.
+ */
+kind: OrmKind; 
+/**
+ * npm package name installed globally.
+ */
+package: string; 
+/**
+ * Whether the package exists in the managed global prefix.
+ */
+installed: boolean; 
+/**
+ * Installed package version, when readable.
+ */
+version: string | null }
 /**
  * Single HTTP header sent by the built-in request client.
  */
@@ -1282,17 +1347,29 @@ site_path: string;
  */
 kind: OrmKind; 
 /**
- * Installed project-local CLI version, when present.
+ * Installed CLI version, from the project or global prefix.
  */
 cli_version: string | null; 
 /**
- * Whether the project-local CLI package exists under `node_modules`.
+ * Whether a project-local or global CLI package is available.
  */
 cli_installed: boolean; 
+/**
+ * Whether the CLI was resolved from the project or global prefix.
+ */
+cli_source: CliSource | null; 
 /**
  * Detected schema or config files relative to the project folder.
  */
 config_files: string[]; 
+/**
+ * Detected seed package script name (`db:seed` or `seed`), when present.
+ */
+seed_script: string | null; 
+/**
+ * Whether the project has a seed script and a Faker dependency.
+ */
+faker_seeding: boolean; 
 /**
  * Allow-listed actions for this ORM.
  */

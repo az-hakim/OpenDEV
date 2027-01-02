@@ -218,6 +218,30 @@ export function useRunOrmAction() {
   });
 }
 
+export function useGlobalOrms() {
+  return useQuery({
+    queryKey: ["globalOrms"],
+    queryFn: () => ipc.listGlobalOrms(),
+  });
+}
+
+export function useGlobalOrmActions() {
+  const queryClient = useQueryClient();
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["globalOrms"] });
+    void queryClient.invalidateQueries({ queryKey: ["siteOrms"] });
+  };
+  const install = useMutation({
+    mutationFn: (kind: OrmKind) => ipc.installGlobalOrm(kind),
+    onSuccess: refresh,
+  });
+  const uninstall = useMutation({
+    mutationFn: (kind: OrmKind) => ipc.uninstallGlobalOrm(kind),
+    onSuccess: refresh,
+  });
+  return { install, uninstall };
+}
+
 export function useRecentLogs(serviceId: string | null) {
   return useQuery({
     queryKey: ["logs", serviceId],

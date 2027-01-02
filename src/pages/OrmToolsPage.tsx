@@ -1,11 +1,16 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Layers, Play, RefreshCw } from "lucide-react";
-import type { OrmCommandOutput } from "@/bindings";
+import { Download, Layers, Package, Play, RefreshCw, Trash2 } from "lucide-react";
+import type { OrmCommandOutput, OrmKind } from "@/bindings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { useRunOrmAction, useSiteOrms } from "@/hooks/useDashboardData";
+import {
+  useGlobalOrmActions,
+  useGlobalOrms,
+  useRunOrmAction,
+  useSiteOrms,
+} from "@/hooks/useDashboardData";
 
 const ORM_LABELS: Record<string, string> = {
   prisma: "Prisma",
@@ -16,12 +21,51 @@ const ORM_LABELS: Record<string, string> = {
   knex: "Knex",
 };
 
+function OutputPanel({ output }: { output: OrmCommandOutput }) {
+  return (
+    <div className="space-y-2 rounded-md border bg-secondary/40 p-3">
+      <div className="flex items-center gap-2 text-xs">
+        <Badge variant={output.success ? "success" : "danger"}>
+          {output.success ? "Success" : "Failed"}
+        </Badge>
+        <span className="font-mono text-muted-foreground">
+          {output.action}
+          {output.exit_code !== null ? ` · exit ${output.exit_code}` : ""}
+        </span>
+      </div>
+      {output.stdout ? (
+        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">
+          {output.stdout}
+        </pre>
+      ) : null}
+      {output.stderr ? (
+        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-destructive">
+          {output.stderr}
+        </pre>
+      ) : null}
+      {!output.stdout && !output.stderr ? (
+        <p className="text-xs text-muted-foreground">(no output)</p>
+      ) : null}
+    </div>
+  );
+}
+
 export function OrmToolsPage() {
   const queryClient = useQueryClient();
   const { data: siteOrms, isLoading, isError, error } = useSiteOrms();
   const runAction = useRunOrmAction();
+  const globalOrms = useGlobalOrms();
+  const { install: installGlobal, uninstall: uninstallGlobal } = useGlobalOrmActions();
   const [confirming, setConfirming] = useState<string | null>(null);
   const [result, setResult] = useState<{ key: string; output: OrmCommandOutput } | null>(null);
+  const [confirmingGlobal, setConfirmingGlobal] = useState<OrmKind | null>(null);
+  const [globalResult, setGlobalResult] = useState<{
+    key: OrmKind;
+    output: OrmCommandOutput;
+  } | null>(null);
+
+  const globalAction = installGlobal.isPending ? installGlobal : uninstallGlobal;
+  const globalActionError = installGlobal.error ?? uninstallGlobal.error;
 
   return (
     <div className="space-y-6">
@@ -29,19 +73,122 @@ export function OrmToolsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">ORM Tools</h1>
           <p className="text-sm text-muted-foreground">
-            Detect project-local ORMs and run allow-listed Prisma and Drizzle CLI actions with the
-            managed Node.js runtime.
+            Detect project-local ORMs, run allow-listed schema diff, migration, and seed actions, and
+            manage ORM CLIs in OpenDEV&apos;s global npm prefix.
           </p>
         </div>
         <Button
           variant="outline"
           size="sm"
-          onClick={() => void queryClient.invalidateQueries({ queryKey: ["siteOrms"] })}
+          onClick={() => {
+            void queryClient.invalidateQueries({ queryKey: ["siteOrms"] });
+            void queryClient.invalidateQueries({ queryKey: ["globalOrms"] });
+          }}
         >
           <RefreshCw className="h-3.5 w-3.5" />
           Rescan
         </Button>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Global ORM CLIs</CardTitle>
+          <p className="text-xs text-muted-foreground">
+            Installed with npm into OpenDEV&apos;s app-data prefix (`orms/global`) using
+            `--ignore-scripts`; the system-wide npm prefix is never touched.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {globalActionError ? (
+            <p className="text-sm text-destructive">
+              {globalActionError instanceof Error
+                ? globalActionError.message
+                : "Global ORM action failed"}
+            </p>
+          ) : null}
+          {globalOrms.isLoading ? (
+            <p className="text-sm text-muted-foreground">Reading global ORM tools...</p>
+          ) : globalOrms.isError ? (
+            <p className="text-sm text-destructive">
+              Failed to load global ORM tools:{" "}
+              {globalOrms.error instanceof Error ? globalOrms.error.message : "Unknown error"}
+            </p>
+          ) : (
+            (globalOrms.data ?? []).map((cli) => {
+              const label = ORM_LABELS[cli.kind] ?? cli.kind;
+              const confirmingThis = confirmingGlobal === cli.kind;
+              return (
+                <div
+                  key={cli.kind}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Package className="h-4 w-4 text-muted-foreground" />
+                    <span className="font-medium">{label}</span>
+                    <Badge variant="muted" className="font-mono">
+                      {cli.package}
+                    </Badge>
+                    {cli.installed ? (
+                      <Badge variant="success">
+                        Installed{cli.version ? ` v${cli.version}` : ""}
+                      </Badge>
+                    ) : (
+                      <Badge variant="muted">Not installed</Badge>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={globalAction.isPending}
+                      aria-label={`${cli.installed ? "Update" : "Install"} global ${label}`}
+                      onClick={() => {
+                        setConfirmingGlobal(null);
+                        setGlobalResult(null);
+                        installGlobal.mutate(cli.kind, {
+                          onSuccess: (output) =>
+                            setGlobalResult({ key: cli.kind, output }),
+                        });
+                      }}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {cli.installed ? "Install latest" : "Install"}
+                    </Button>
+                    {cli.installed ? (
+                      <Button
+                        size="sm"
+                        variant={confirmingThis ? "destructive" : "ghost"}
+                        disabled={globalAction.isPending}
+                        aria-label={
+                          confirmingThis
+                            ? `Confirm uninstall global ${label}`
+                            : `Uninstall global ${label}`
+                        }
+                        onClick={() => {
+                          if (!confirmingThis) {
+                            setConfirmingGlobal(cli.kind);
+                            return;
+                          }
+                          setConfirmingGlobal(null);
+                          setGlobalResult(null);
+                          uninstallGlobal.mutate(cli.kind, {
+                            onSuccess: (output) =>
+                              setGlobalResult({ key: cli.kind, output }),
+                          });
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {confirmingThis ? "Confirm" : "Uninstall"}
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })
+          )}
+          {globalResult ? <OutputPanel output={globalResult.output} /> : null}
+        </CardContent>
+      </Card>
 
       {runAction.error ? (
         <Card>
@@ -84,11 +231,17 @@ export function OrmToolsPage() {
                     <Badge variant={item.cli_installed ? "success" : "warning"}>
                       {item.cli_installed ? "CLI ready" : "CLI missing"}
                     </Badge>
+                    {item.cli_source ? (
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {item.cli_source}
+                      </span>
+                    ) : null}
                     {item.cli_version ? (
                       <span className="font-mono text-xs text-muted-foreground">
                         v{item.cli_version}
                       </span>
                     ) : null}
+                    {item.faker_seeding ? <Badge variant="default">Faker seed</Badge> : null}
                   </div>
                   <p className="font-mono text-xs text-muted-foreground">{item.site_path}</p>
                 </CardHeader>
@@ -104,14 +257,19 @@ export function OrmToolsPage() {
                             {file}
                           </Badge>
                         ))}
+                        {item.seed_script ? (
+                          <Badge variant="muted" className="font-mono">
+                            script: {item.seed_script}
+                          </Badge>
+                        ) : null}
                       </div>
                     </div>
                   ) : null}
 
                   {!item.cli_installed ? (
                     <p className="text-xs text-muted-foreground">
-                      The project-local CLI is not installed. Run your package manager&apos;s
-                      install in this folder to enable actions.
+                      No ORM CLI found. Install it in the project or from Global ORM CLIs above;
+                      project seed scripts can still run.
                     </p>
                   ) : null}
 
@@ -124,6 +282,7 @@ export function OrmToolsPage() {
                       {item.actions.map((action) => {
                         const actionKey = `${cardKey}:${action.id}`;
                         const isConfirming = confirming === actionKey;
+                        const canRun = item.cli_installed || action.id === "run-seed";
                         return (
                           <div
                             key={action.id}
@@ -136,7 +295,7 @@ export function OrmToolsPage() {
                             <Button
                               size="sm"
                               variant={isConfirming ? "destructive" : "outline"}
-                              disabled={!item.cli_installed || runAction.isPending}
+                              disabled={!canRun || runAction.isPending}
                               aria-label={
                                 isConfirming
                                   ? `Confirm ${action.label} for ${item.site_name}`
@@ -166,32 +325,7 @@ export function OrmToolsPage() {
                     </div>
                   )}
 
-                  {cardResult ? (
-                    <div className="space-y-2 rounded-md border bg-secondary/40 p-3">
-                      <div className="flex items-center gap-2 text-xs">
-                        <Badge variant={cardResult.success ? "success" : "danger"}>
-                          {cardResult.success ? "Success" : "Failed"}
-                        </Badge>
-                        <span className="font-mono text-muted-foreground">
-                          {cardResult.action}
-                          {cardResult.exit_code !== null ? ` · exit ${cardResult.exit_code}` : ""}
-                        </span>
-                      </div>
-                      {cardResult.stdout ? (
-                        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">
-                          {cardResult.stdout}
-                        </pre>
-                      ) : null}
-                      {cardResult.stderr ? (
-                        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-destructive">
-                          {cardResult.stderr}
-                        </pre>
-                      ) : null}
-                      {!cardResult.stdout && !cardResult.stderr ? (
-                        <p className="text-xs text-muted-foreground">(no output)</p>
-                      ) : null}
-                    </div>
-                  ) : null}
+                  {cardResult ? <OutputPanel output={cardResult} /> : null}
                 </CardContent>
               </Card>
             );

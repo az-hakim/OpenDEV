@@ -1359,3 +1359,32 @@ pub async fn run_orm_action(
 ) -> Result<devpanel_core::OrmCommandOutput, IpcError> {
     crate::orm::run_orm_action(state.inner(), site_id, kind, action).await
 }
+
+/// List ORM CLIs installed in OpenDEV's managed global npm prefix.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_global_orms(
+    state: State<'_, AppState>,
+) -> Result<Vec<devpanel_core::GlobalOrmCli>, IpcError> {
+    crate::orm::list_global_orms(state.inner()).await
+}
+
+/// Install the latest version of an allow-listed ORM CLI globally under OpenDEV.
+#[tauri::command]
+#[specta::specta]
+pub async fn install_global_orm(
+    state: State<'_, AppState>,
+    kind: devpanel_core::OrmKind,
+) -> Result<devpanel_core::OrmCommandOutput, IpcError> {
+    crate::orm::install_global_orm(state.inner(), kind).await
+}
+
+/// Uninstall an ORM CLI from OpenDEV's managed global npm prefix.
+#[tauri::command]
+#[specta::specta]
+pub async fn uninstall_global_orm(
+    state: State<'_, AppState>,
+    kind: devpanel_core::OrmKind,
+) -> Result<devpanel_core::OrmCommandOutput, IpcError> {
+    crate::orm::uninstall_global_orm(state.inner(), kind).await
+}

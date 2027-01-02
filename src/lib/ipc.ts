@@ -7,6 +7,7 @@ import {
   type DbConnectionInfo,
   type Diagnostic,
   type EnvVariable,
+  type GlobalOrmCli,
   type HttpRequestInput,
   type HttpResponseOutput,
   type InstalledRuntime,
@@ -210,6 +211,18 @@ export const ipc = {
     action: string
   ): Promise<OrmCommandOutput> {
     return unwrap(await commands.runOrmAction(siteId, kind, action));
+  },
+
+  async listGlobalOrms(): Promise<GlobalOrmCli[]> {
+    return unwrap(await commands.listGlobalOrms());
+  },
+
+  async installGlobalOrm(kind: OrmKind): Promise<OrmCommandOutput> {
+    return unwrap(await commands.installGlobalOrm(kind));
+  },
+
+  async uninstallGlobalOrm(kind: OrmKind): Promise<OrmCommandOutput> {
+    return unwrap(await commands.uninstallGlobalOrm(kind));
   },
 
   async exportProfile(directory: string): Promise<string> {

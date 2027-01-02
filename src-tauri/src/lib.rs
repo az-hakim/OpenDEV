@@ -66,6 +66,9 @@ fn build_specta() -> Builder<tauri::Wry> {
             commands::restore_site_snapshot,
             commands::list_site_orms,
             commands::run_orm_action,
+            commands::list_global_orms,
+            commands::install_global_orm,
+            commands::uninstall_global_orm,
         ])
         .events(collect_events![
             ServiceStatusChangedEvent,
